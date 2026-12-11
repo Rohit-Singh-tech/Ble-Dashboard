@@ -14,19 +14,6 @@ const GridIcon = () => (
   </svg>
 );
 
-const ActivityIcon = () => (
-  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-    <polyline points="22 12 18 12 15 21 9 3 6 12 2 12" />
-  </svg>
-);
-
-const QueueIcon = () => (
-  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-    <polyline points="22 12 16 12 14 15 10 15 8 12 2 12" />
-    <path d="M5.45 5.11L2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z" />
-  </svg>
-);
-
 const SearchIcon = () => (
   <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
     <circle cx="11" cy="11" r="8" /><line x1="21" y1="21" x2="16.65" y2="16.65" />
@@ -147,22 +134,6 @@ const Sidebar = ({ viewMode, setViewMode, user, onLogout, isCollapsed, onToggle,
         >
           <span className="nav-icon" style={{ display: 'flex', alignItems: 'center' }}><GridIcon /></span>
           {(!isCollapsed || mobileOpen) && <span className="nav-text">Overview</span>}
-        </div>
-        <div
-          className={`nav-item ${viewMode === 'graph' ? 'active' : ''}`}
-          onClick={() => handleNavClick('graph')}
-          title="Analytics"
-        >
-          <span className="nav-icon" style={{ display: 'flex', alignItems: 'center' }}><ActivityIcon /></span>
-          {(!isCollapsed || mobileOpen) && <span className="nav-text">Analytics</span>}
-        </div>
-        <div
-          className={`nav-item ${viewMode === 'queue' ? 'active' : ''}`}
-          onClick={() => handleNavClick('queue')}
-          title="Queue"
-        >
-          <span className="nav-icon" style={{ display: 'flex', alignItems: 'center' }}><QueueIcon /></span>
-          {(!isCollapsed || mobileOpen) && <span className="nav-text">Queue</span>}
         </div>
         <div
           className={`nav-item ${viewMode === 'datalogger' ? 'active' : ''}`}

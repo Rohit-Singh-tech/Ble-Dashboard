@@ -27,14 +27,12 @@ const HamburgerIcon = () => (
 const Header = ({
   viewMode,
   packets,
-  rawPackets,
   theme,
   setTheme,
   selectedAppId,
   setSelectedAppId,
   uniqueAppIds,
   totalRecords,
-  queueTotal,
   inspectorTotal,
   onToggleMobile
 }) => {
@@ -57,8 +55,6 @@ const Header = ({
         <div className="top-bar-titles">
           <h1 className="view-title">
             {viewMode === 'overview' && 'Cow LiveStock Logger'}
-            {viewMode === 'graph' && 'Analytics'}
-            {viewMode === 'queue' && 'Queue Monitor'}
             {viewMode === 'datalogger' && 'Log Inspector'}
             {viewMode === 'export' && 'Data Export Center'}
             {viewMode === 'admin' && 'Access Controls'}
@@ -66,8 +62,6 @@ const Header = ({
           </h1>
           <p className="view-subtitle">
             {viewMode === 'overview' && `${(totalRecords ?? packets.length).toLocaleString()} records logged`}
-            {viewMode === 'graph' && `Live telemetry stream`}
-            {viewMode === 'queue' && `${(queueTotal ?? rawPackets.length).toLocaleString()} enqueued packets`}
             {viewMode === 'datalogger' && `${(inspectorTotal ?? packets.filter(p => p.type === 'DataLogger').length).toLocaleString()} parsed logs`}
             {viewMode === 'export' && `Export BLE telemetry & spatial logs as CSV`}
             {viewMode === 'admin' && `Manage user privileges`}
@@ -78,7 +72,7 @@ const Header = ({
       
       <div className="top-bar-actions">
         {/* App Device Selector Dropdown */}
-        {(viewMode === 'overview' || viewMode === 'graph') && (
+        {viewMode === 'overview' && (
           <div className="device-selector">
             <span className="selector-label">Device Node:</span>
             <select

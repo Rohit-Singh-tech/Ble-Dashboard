@@ -21,31 +21,22 @@ export function useSensorData({
   inspectorDeviceId,
   inspectorStartTime,
   inspectorEndTime,
-  queuePage,
-  queueStatusFilter,
-  queueSortOrder,
-  queueSearch,
 }) {
   const [packets, setPackets] = useState([]);
   const [statsPackets, setStatsPackets] = useState([]);
   const [loadingPackets, setLoadingPackets] = useState(true);
-  const [rawPackets, setRawPackets] = useState([]);
-  const [queueLoading, setQueueLoading] = useState(false);
 
   const [overviewTotal, setOverviewTotal] = useState(0);
   const [inspectorTotal, setInspectorTotal] = useState(0);
-  const [queueTotal, setQueueTotal] = useState(0);
 
   const [overviewHasMore, setOverviewHasMore] = useState(false);
   const [inspectorHasMore, setInspectorHasMore] = useState(false);
-  const [queueHasMore, setQueueHasMore] = useState(false);
 
   const [deviceIdsList, setDeviceIdsList] = useState([]);
 
   // Cursor stacks per view: index (page - 1) holds cursor used for that page
   const overviewCursorsRef = useRef([null]);
   const inspectorCursorsRef = useRef([null]);
-  const queueCursorsRef = useRef([null]);
 
   const overviewFilterKey = JSON.stringify([
     overviewLimit, overviewSortOrder, overviewSearch, overviewDeviceId,
@@ -55,7 +46,6 @@ export function useSensorData({
     inspectorLimit, inspectorSortOrder, inspectorSearch, inspectorDeviceId,
     inspectorStartTime, inspectorEndTime
   ]);
-  const queueFilterKey = JSON.stringify([queueStatusFilter, queueSortOrder, queueSearch]);
 
   useEffect(() => {
     overviewCursorsRef.current = [null];
@@ -65,17 +55,13 @@ export function useSensorData({
     inspectorCursorsRef.current = [null];
   }, [inspectorFilterKey]);
 
-  useEffect(() => {
-    queueCursorsRef.current = [null];
-  }, [queueFilterKey]);
-
   const fetchPackets = useCallback(async () => {
     if (!token) return;
     try {
       setLoadingPackets(true);
-      if (viewMode === 'overview' || viewMode === 'graph') {
-        const limit = viewMode === 'graph' ? 100 : overviewLimit;
-        const cursor = viewMode === 'graph' ? null : (overviewCursorsRef.current[overviewPage - 1] || null);
+      if (viewMode === 'overview') {
+        const limit = overviewLimit;
+        const cursor = overviewCursorsRef.current[overviewPage - 1] || null;
 
         const params = {
           limit,
@@ -92,16 +78,14 @@ export function useSensorData({
 
         const [response, statsResponse] = await Promise.all([
           api.get('/api/packets', { params }),
-          viewMode === 'overview' ? api.get('/api/packets', { params: statsParams }) : Promise.resolve({ data: { records: [] } }),
+          api.get('/api/packets', { params: statsParams }),
         ]);
 
         const records = response.data.records || [];
         const nextCursor = response.data.next_cursor || null;
-        if (viewMode === 'overview') {
-          overviewCursorsRef.current[overviewPage] = nextCursor;
-          setOverviewHasMore(Boolean(nextCursor));
-          setOverviewTotal(records.length);
-        }
+        overviewCursorsRef.current[overviewPage] = nextCursor;
+        setOverviewHasMore(Boolean(nextCursor));
+        setOverviewTotal(records.length);
 
         const statsRecords = statsResponse.data.records || [];
 
@@ -128,7 +112,7 @@ export function useSensorData({
         };
 
         setPackets(records.map(mapPacket));
-        if (viewMode === 'overview') setStatsPackets(statsRecords.map(mapPacket));
+        setStatsPackets(statsRecords.map(mapPacket));
       } else if (viewMode === 'datalogger') {
         const cursor = inspectorCursorsRef.current[inspectorPage - 1] || null;
         const params = {
@@ -178,32 +162,6 @@ export function useSensorData({
     inspectorDeviceId, inspectorStartTime, inspectorEndTime,
   ]);
 
-  const fetchRawPackets = useCallback(async () => {
-    if (!token || viewMode !== 'queue') return;
-    try {
-      setQueueLoading(true);
-      const cursor = queueCursorsRef.current[queuePage - 1] || null;
-      const params = {
-        limit: 10,
-        cursor: cursor || undefined,
-        status: queueStatusFilter !== 'All' ? queueStatusFilter : undefined,
-        search: queueSearch || undefined,
-        sortOrder: queueSortOrder,
-      };
-      const response = await api.get('/api/packets/datalogger/raw', { params });
-      const records = response.data.records || [];
-      const nextCursor = response.data.next_cursor || null;
-      queueCursorsRef.current[queuePage] = nextCursor;
-      setQueueHasMore(Boolean(nextCursor));
-      setRawPackets(records);
-      setQueueTotal(records.length);
-    } catch (error) {
-      console.error('Error fetching raw packets:', error);
-    } finally {
-      setQueueLoading(false);
-    }
-  }, [token, viewMode, queuePage, queueStatusFilter, queueSortOrder, queueSearch]);
-
   const fetchDeviceIds = useCallback(async () => {
     if (!token) return;
     try {
@@ -215,16 +173,10 @@ export function useSensorData({
   }, [token]);
 
   useEffect(() => {
-    if (token && (viewMode === 'overview' || viewMode === 'graph' || viewMode === 'datalogger')) {
+    if (token && (viewMode === 'overview' || viewMode === 'datalogger')) {
       fetchPackets();
     }
   }, [token, viewMode, fetchPackets]);
-
-  useEffect(() => {
-    if (token && viewMode === 'queue') {
-      fetchRawPackets();
-    }
-  }, [token, viewMode, fetchRawPackets]);
 
   useEffect(() => {
     if (token && (viewMode === 'overview' || viewMode === 'datalogger' || viewMode === 'export')) {
@@ -233,20 +185,16 @@ export function useSensorData({
   }, [token, viewMode, fetchDeviceIds]);
 
   const fetchPacketsRef = useRef(fetchPackets);
-  const fetchRawPacketsRef = useRef(fetchRawPackets);
   useEffect(() => {
     fetchPacketsRef.current = fetchPackets;
-    fetchRawPacketsRef.current = fetchRawPackets;
   });
 
   useEffect(() => {
     if (!token) return;
     const interval = setInterval(() => {
       if (document.hidden || !document.hasFocus()) return;
-      if (viewMode === 'overview' || viewMode === 'graph' || viewMode === 'datalogger') {
+      if (viewMode === 'overview' || viewMode === 'datalogger') {
         fetchPacketsRef.current();
-      } else if (viewMode === 'queue') {
-        fetchRawPacketsRef.current();
       }
     }, 10000);
     return () => clearInterval(interval);
@@ -256,17 +204,11 @@ export function useSensorData({
     packets,
     statsPackets,
     loadingPackets,
-    rawPackets,
-    queueLoading,
-    setQueueLoading,
     overviewTotal,
     inspectorTotal,
-    queueTotal,
     overviewHasMore,
     inspectorHasMore,
-    queueHasMore,
     deviceIdsList,
     fetchPackets,
-    fetchRawPackets,
   };
 }

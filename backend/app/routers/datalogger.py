@@ -1,6 +1,6 @@
 import json
 import uuid
-from typing import Any, Dict, List, Optional, Union
+from typing import Any, Dict, Optional, Union
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
 from app.config import settings
 from app.db.aws_clients import get_sqs_client
@@ -8,7 +8,6 @@ from app.repositories.app_repo import AppRepository
 from app.repositories.telemetry_repo import TelemetryRepository
 from app.routers.deps import (
     get_app_repo,
-    get_current_active_superuser,
     get_current_active_user,
     require_ingestion_auth,
 )
@@ -27,74 +26,6 @@ def ingest_datalogger_async(
 ):
     """Queue raw DataLogger payload via S3 + SQS."""
     return enqueue_direct_ingest(payload, app_repo, x_upload_time=x_upload_time)
-
-
-@router.get("/raw")
-def get_raw_ingest_jobs(
-    status_filter: Optional[str] = Query("All", alias="status"),
-    search: Optional[str] = Query(None),
-    limit: int = Query(20, ge=1, le=100),
-    sort_order: str = Query("desc", alias="sortOrder", pattern="^(asc|desc)$"),
-    cursor: Optional[str] = Query(None),
-    _: dict = Depends(get_current_active_user),
-    app_repo: AppRepository = Depends(get_app_repo),
-):
-    """List raw ingestion jobs (QueueMonitor replacement)."""
-    items, next_cursor = app_repo.list_jobs(
-        job_type="INGEST",
-        status_filter=status_filter,
-        limit=limit,
-        cursor=cursor,
-        sort_order=sort_order,
-    )
-    formatted = [
-        {
-            "id": it["job_id"],
-            "job_id": it["job_id"],
-            "status": it.get("status", "pending"),
-            "s3_key": it.get("s3_key"),
-            "packet_count": it.get("packet_count"),
-            "error": it.get("error"),
-            "created_at": it.get("created_at"),
-            "processed_at": it.get("updated_at") if it.get("status") == "processed" else None,
-            "metadata": it.get("metadata") or {},
-        }
-        for it in items
-    ]
-    if search:
-        q = search.lower()
-        formatted = [
-            it for it in formatted
-            if q in it["job_id"].lower()
-            or q in str(it.get("s3_key") or "").lower()
-            or q in str(it.get("metadata", {}).get("device_id", "")).lower()
-        ]
-    return {
-        "records": formatted,
-        "next_cursor": next_cursor,
-        "has_more": bool(next_cursor),
-        "count": len(formatted),
-    }
-
-
-@router.post("/{job_id}/reprocess", status_code=status.HTTP_202_ACCEPTED)
-def reprocess_ingest_job(
-    job_id: str,
-    _: dict = Depends(get_current_active_superuser),
-    app_repo: AppRepository = Depends(get_app_repo),
-):
-    """Admin-only re-enqueue of a failed or pending S3 ingest job."""
-    job = app_repo.get_job("INGEST", job_id)
-    if not job or not job.get("s3_key"):
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Ingest job or S3 object not found")
-
-    app_repo.update_job("INGEST", job_id, {"status": "pending", "error": None})
-    if settings.INGEST_QUEUE_URL:
-        get_sqs_client().send_message(
-            QueueUrl=settings.INGEST_QUEUE_URL,
-            MessageBody=json.dumps({"job_id": job_id, "s3_key": job["s3_key"]}),
-        )
-    return {"status": "accepted", "job_id": job_id, "message": "Re-enqueued for processing"}
 
 
 @router.get("/processed")

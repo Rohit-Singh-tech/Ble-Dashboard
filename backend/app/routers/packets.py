@@ -116,7 +116,7 @@ def query_packets(
     telemetry_repo: TelemetryRepository = Depends(get_telemetry_repo),
 ):
     """
-    Cursor-paginated telemetry query for Overview and Analytics.
+    Cursor-paginated telemetry query for Overview.
     Uses DayOverviewIndex for 'All' devices or PK=DEV#{id} for single device.
     """
     items, next_cursor = telemetry_repo.query_overview(

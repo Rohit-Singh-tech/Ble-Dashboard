@@ -17,8 +17,6 @@ import ResetPassword from './pages/auth/ResetPassword';
 
 // Application Pages
 import Overview from './pages/Overview';
-import Analytics from './pages/Analytics';
-import QueueMonitor from './pages/QueueMonitor';
 import DataLoggerViewer from './pages/DataLoggerViewer';
 import DataExport from './pages/DataExport';
 import AdminPanel from './pages/AdminPanel';
@@ -34,7 +32,7 @@ function App() {
   const [authLoading, setAuthLoading] = useState(true);
   
   // Dashboard & Navigation State
-  const [viewMode, setViewMode] = useState('overview'); // 'overview', 'graph', 'queue', 'datalogger', 'admin', 'settings'
+  const [viewMode, setViewMode] = useState('overview'); // 'overview', 'datalogger', 'export', 'admin', 'settings'
   const [authView, setAuthView] = useState('login'); // 'login', 'register', 'forgot-password', 'reset-password'
   const [theme, setTheme] = useState(localStorage.getItem('theme') || 'dark');
   const [apiUrl] = useState(PRIMARY_URL);
@@ -72,12 +70,6 @@ function App() {
   const [inspectorStartTime, setInspectorStartTime] = useState('');
   const [inspectorEndTime, setInspectorEndTime] = useState('');
 
-  // Queue Monitor Tab Pagination & Filter State
-  const [queuePage, setQueuePage] = useState(1);
-  const [queueSortOrder, setQueueSortOrder] = useState('desc');
-  const [queueSearch, setQueueSearch] = useState('');
-  const [queueStatusFilter, setQueueStatusFilter] = useState('All');
-
   // Tag Registry State
   const [tagRegistry, setTagRegistry] = useState({});
 
@@ -85,17 +77,11 @@ function App() {
     packets,
     statsPackets,
     loadingPackets,
-    rawPackets,
-    queueLoading,
-    setQueueLoading,
     overviewTotal,
     inspectorTotal,
-    queueTotal,
     overviewHasMore,
     inspectorHasMore,
-    queueHasMore,
     deviceIdsList,
-    fetchRawPackets,
   } = useSensorData({
     token,
     viewMode,
@@ -116,10 +102,6 @@ function App() {
     inspectorDeviceId,
     inspectorStartTime,
     inspectorEndTime,
-    queuePage,
-    queueStatusFilter,
-    queueSortOrder,
-    queueSearch,
   });
   
   // Notification Toast Banner State
@@ -152,10 +134,6 @@ function App() {
       
       if (cleanHash === '#overview') {
         setViewMode('overview');
-      } else if (cleanHash === '#graph' || cleanHash === '#analytics') {
-        setViewMode('graph');
-      } else if (cleanHash === '#queue') {
-        setViewMode('queue');
       } else if (cleanHash === '#datalogger' || cleanHash === '#inspector') {
         setViewMode('datalogger');
       } else if (cleanHash === '#export' || cleanHash === '#dataexport' || cleanHash === '#data-export' || cleanHash === '#export-data') {
@@ -180,7 +158,6 @@ function App() {
 
   const navigateTo = (mode) => {
     let mappedHash = mode;
-    if (mode === 'graph') mappedHash = 'analytics';
     if (mode === 'datalogger') mappedHash = 'inspector';
     if (mode === 'export') mappedHash = 'export';
     window.location.hash = '#' + mappedHash;
@@ -265,10 +242,6 @@ function App() {
     setSelectedDlPacket(null);
     setInspectorPage(1);
   }, [inspectorSearch, inspectorLimit, inspectorSortOrder, inspectorDeviceId, inspectorStartTime, inspectorEndTime]);
-
-  useEffect(() => {
-    setQueuePage(1);
-  }, [queueSearch, queueStatusFilter, queueSortOrder]);
 
   const handleLogout = () => {
     localStorage.removeItem('token');
@@ -365,14 +338,12 @@ function App() {
           <Header 
             viewMode={viewMode}
             packets={packets}
-            rawPackets={rawPackets}
             theme={theme}
             setTheme={setTheme}
             selectedAppId={selectedAppId}
             setSelectedAppId={setSelectedAppId}
             uniqueAppIds={uniqueAppIds}
             totalRecords={overviewTotal}
-            queueTotal={queueTotal}
             inspectorTotal={inspectorTotal}
             onToggleMobile={() => setMobileMenuOpen(prev => !prev)}
           />
@@ -408,37 +379,6 @@ function App() {
               setEndTime={setOverviewEndTime}
               deviceIdsList={deviceIdsList}
               tagRegistry={tagRegistry}
-            />
-          )}
-
-          {viewMode === 'graph' && (
-            <Analytics 
-              packets={packets}
-              loadingPackets={loadingPackets}
-              selectedAppId={selectedAppId}
-            />
-          )}
-
-          {viewMode === 'queue' && (
-            <QueueMonitor 
-              apiUrl={apiUrl}
-              token={token}
-              rawPackets={rawPackets}
-              fetchRawPackets={fetchRawPackets}
-              queueLoading={queueLoading}
-              setQueueLoading={setQueueLoading}
-              showNotification={showNotification}
-              currentPage={queuePage}
-              setCurrentPage={setQueuePage}
-              totalRecords={queueTotal}
-              hasMore={queueHasMore}
-              itemsPerPage={10}
-              queueSearch={queueSearch}
-              setQueueSearch={setQueueSearch}
-              queueStatusFilter={queueStatusFilter}
-              setQueueStatusFilter={setQueueStatusFilter}
-              queueSortOrder={queueSortOrder}
-              setQueueSortOrder={setQueueSortOrder}
             />
           )}
 

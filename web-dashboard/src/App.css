@@ -58,7 +58,6 @@
 .light-theme .data-section,
 .light-theme .admin-view,
 .light-theme .settings-card,
-.light-theme .chart-card,
 .light-theme .glassmorphism {
   background: #ffffff !important;
   border-color: #e2e8f0 !important;
@@ -1311,34 +1310,6 @@ select option {
 }
 
 /* ==========================================================================
-   ANALYTICS & CHARTS
-   ========================================================================== */
-
-.chart-card {
-  background: var(--card-glass);
-  border: 1px solid var(--card-border);
-  border-radius: 24px;
-  padding: 2rem;
-  backdrop-filter: blur(12px);
-}
-
-.chart-header {
-  margin-bottom: 2rem;
-}
-
-.chart-header h3 {
-  font-size: 1.25rem;
-  font-weight: 800;
-  letter-spacing: -0.3px;
-}
-
-.chart-header p {
-  font-size: 0.85rem;
-  color: var(--text-secondary);
-  margin-top: 4px;
-}
-
-/* ==========================================================================
    ADMIN PANEL STYLING
    ========================================================================== */
 
@@ -1368,24 +1339,6 @@ select option {
 .status-badge-mini.unverified {
   background: rgba(245, 158, 11, 0.1);
   color: var(--accent-gold);
-}
-
-.status-badge-mini.pending {
-  background: rgba(245, 158, 11, 0.08);
-  color: var(--accent-gold);
-  border: 1px solid rgba(245, 158, 11, 0.3);
-}
-
-.status-badge-mini.processed {
-  background: rgba(16, 185, 129, 0.08);
-  color: var(--accent-green);
-  border: 1px solid rgba(16, 185, 129, 0.3);
-}
-
-.status-badge-mini.failed {
-  background: rgba(255, 82, 82, 0.08);
-  color: var(--accent-coral);
-  border: 1px solid rgba(255, 82, 82, 0.3);
 }
 
 .role-badge {

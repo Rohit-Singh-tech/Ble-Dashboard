@@ -1,10 +1,8 @@
-import base64
-import json
 import time
 import uuid
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional, Tuple
-from boto3.dynamodb.conditions import Attr, Key
+from typing import Any, Dict, List, Optional
+from boto3.dynamodb.conditions import Key
 from app.config import settings
 from app.db.aws_clients import get_app_table
 from app.security import get_password_hash
@@ -12,21 +10,6 @@ from app.security import get_password_hash
 
 def _now_iso() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-
-
-def _encode_cursor(lek: Optional[Dict[str, Any]]) -> Optional[str]:
-    if not lek:
-        return None
-    return base64.urlsafe_b64encode(json.dumps(lek).encode("utf-8")).decode("utf-8")
-
-
-def _decode_cursor(cursor: Optional[str]) -> Optional[Dict[str, Any]]:
-    if not cursor:
-        return None
-    try:
-        return json.loads(base64.urlsafe_b64decode(cursor.encode("utf-8")).decode("utf-8"))
-    except Exception:
-        return None
 
 
 class AppRepository:
@@ -266,26 +249,3 @@ class AppRepository:
             ReturnValues="ALL_NEW",
         )
         return res.get("Attributes", {})
-
-    def list_jobs(
-        self,
-        job_type: str = "INGEST",
-        status_filter: Optional[str] = None,
-        limit: int = 20,
-        cursor: Optional[str] = None,
-        sort_order: str = "desc",
-    ) -> Tuple[List[Dict[str, Any]], Optional[str]]:
-        kwargs: Dict[str, Any] = {
-            "IndexName": "StatusIndex",
-            "KeyConditionExpression": Key("GSI1PK").eq(f"JOB#{job_type}"),
-            "ScanIndexForward": sort_order == "asc",
-            "Limit": limit,
-        }
-        if status_filter and status_filter != "All":
-            kwargs["FilterExpression"] = Attr("status").eq(status_filter)
-        lek = _decode_cursor(cursor)
-        if lek:
-            kwargs["ExclusiveStartKey"] = lek
-
-        res = self.table.query(**kwargs)
-        return res.get("Items", []), _encode_cursor(res.get("LastEvaluatedKey"))
