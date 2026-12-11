@@ -130,18 +130,6 @@
   border-color: #cbd5e1 !important;
 }
 
-.light-theme .filter-btn {
-  background: #ffffff !important;
-  color: #475569 !important;
-  border: 1px solid #e2e8f0 !important;
-}
-
-.light-theme .filter-btn.active {
-  background: #0d9488 !important;
-  color: #ffffff !important;
-  border-color: #0d9488 !important;
-}
-
 .light-theme .btn-pagination {
   background: #ffffff !important;
   color: #0f172a !important;
@@ -206,7 +194,7 @@
 }
 
 /* Fallback for any generic button in light mode */
-.light-theme button:not(.btn-primary):not(.btn-danger):not(.filter-btn.active):not(.btn-export-csv):not(.btn-promote) {
+.light-theme button:not(.btn-primary):not(.btn-danger):not(.btn-export-csv):not(.btn-promote) {
   color: #0f172a;
 }
 
@@ -1037,41 +1025,6 @@ select option {
     transform: scale(0.95);
     box-shadow: 0 0 0 0 rgba(16, 185, 129, 0);
   }
-}
-
-/* Category Filters */
-.filter-bar {
-  display: flex;
-  gap: 10px;
-  margin-bottom: 2rem;
-  overflow-x: auto;
-  padding-bottom: 6px;
-}
-
-.filter-btn {
-  padding: 8px 18px;
-  border-radius: 100px;
-  background: var(--bg-sidebar);
-  border: 1px solid var(--card-border);
-  color: var(--text-secondary);
-  cursor: pointer;
-  font-family: inherit;
-  font-size: 0.85rem;
-  font-weight: 600;
-  transition: all 0.2s;
-  white-space: nowrap;
-}
-
-.filter-btn:hover {
-  border-color: var(--accent-teal);
-  color: var(--text-main);
-}
-
-.filter-btn.active {
-  background: linear-gradient(135deg, var(--accent-teal), #0f766e);
-  color: white;
-  border-color: var(--accent-teal);
-  box-shadow: 0 6px 12px rgba(60, 213, 204, 0.2);
 }
 
 /* Loader */
@@ -2183,28 +2136,6 @@ select option {
     flex-shrink: 0;
   }
 
-  /* Filter Bar (Horizontal touch scroll on mobile) */
-  .filter-bar {
-    display: flex;
-    overflow-x: auto;
-    -webkit-overflow-scrolling: touch;
-    padding-bottom: 6px;
-    gap: 8px;
-    margin-bottom: 1.25rem;
-    scrollbar-width: none;
-  }
-
-  .filter-bar::-webkit-scrollbar {
-    display: none;
-  }
-
-  .filter-btn {
-    white-space: nowrap;
-    padding: 8px 16px;
-    font-size: 0.8rem;
-    flex-shrink: 0;
-  }
-
   /* Table Container */
   .table-container {
     width: 100%;
@@ -2241,7 +2172,7 @@ select option {
   }
 
   /* Touch Friendly */
-  button, .nav-item, .filter-btn {
+  button, .nav-item {
     min-height: 40px;
   }
 }

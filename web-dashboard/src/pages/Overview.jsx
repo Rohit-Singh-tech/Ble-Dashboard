@@ -1,16 +1,9 @@
 import React, { useState } from 'react';
-import SensorCard from '../components/SensorCard';
-
-const SENSOR_CATEGORIES = [
-  'All', 'DataLogger'
-];
 
 const Overview = ({
   theme = 'dark',
   packets,
   loadingPackets,
-  activeCategory,
-  setActiveCategory,
   selectedAppId,
   setSelectedAppId,
   setSelectedSensor,
@@ -73,22 +66,12 @@ const Overview = ({
 
   // For the table feed, the server has already cursor-paginated and filtered
   const paginatedPackets = packets;
+  const totalPages = Math.max(1, Math.ceil((totalRecords || 0) / itemsPerPage));
+  const startRow = paginatedPackets.length === 0 ? 0 : (currentPage - 1) * itemsPerPage + 1;
+  const endRow = paginatedPackets.length === 0 ? 0 : (currentPage - 1) * itemsPerPage + paginatedPackets.length;
 
   return (
     <>
-      {/* Category Filter Bar */}
-      <div className="filter-bar">
-        {SENSOR_CATEGORIES.map(cat => (
-          <button
-            key={cat}
-            className={`filter-btn ${activeCategory === cat ? 'active' : ''}`}
-            onClick={() => setActiveCategory(cat)}
-          >
-            {cat}
-          </button>
-        ))}
-      </div>
-
       {/* Recents Table Feed */}
       <section className="data-section">
         <div className="section-header overview-section-header">
@@ -233,7 +216,7 @@ const Overview = ({
           </div>
         </div>
 
-        {loadingPackets ? (
+        {loadingPackets && packets.length === 0 ? (
           <div className="telemetry-loading">
             <div className="loader"></div>
             <p>Synchronizing sensor registry...</p>
@@ -249,7 +232,7 @@ const Overview = ({
             <p>Initiate BLE data transmission from the sensor nodes or adjust your date/device filters.</p>
           </div>
         ) : (
-          <>
+          <div style={{ opacity: loadingPackets ? 0.65 : 1, transition: 'opacity 0.15s ease' }}>
             <div className="table-container">
               <table className="custom-table">
                 <thead>
@@ -302,9 +285,9 @@ const Overview = ({
             </div>
 
             {/* Pagination Controls */}
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '1.5rem', padding: '0 10px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '1.5rem', padding: '0 10px', flexWrap: 'wrap', gap: '10px' }}>
               <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
-                Page <strong>{currentPage}</strong> ({paginatedPackets.length} shown)
+                Page <strong>{currentPage}</strong> of <strong>{totalPages}</strong> (Showing {startRow.toLocaleString()}–{endRow.toLocaleString()} of {(totalRecords ?? 0).toLocaleString()} • {itemsPerPage} per page)
               </div>
               <div style={{ display: 'flex', gap: '8px' }}>
                 <button
@@ -316,14 +299,14 @@ const Overview = ({
                 </button>
                 <button
                   className="btn-pagination"
-                  disabled={!hasMore}
+                  disabled={!hasMore || currentPage >= totalPages}
                   onClick={() => setCurrentPage(prev => prev + 1)}
                 >
                   Next
                 </button>
               </div>
             </div>
-          </>
+          </div>
         )}
       </section>
     </>

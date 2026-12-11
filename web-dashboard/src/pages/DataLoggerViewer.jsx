@@ -95,8 +95,11 @@ const DataLoggerViewer = ({
   }, [activeDlPacket, activePacketWithPoints]);
 
   const paginatedPackets = dataloggerPackets;
+  const totalPages = Math.max(1, Math.ceil((totalRecords || 0) / itemsPerPage));
+  const startRow = paginatedPackets.length === 0 ? 0 : (currentPage - 1) * itemsPerPage + 1;
+  const endRow = paginatedPackets.length === 0 ? 0 : (currentPage - 1) * itemsPerPage + paginatedPackets.length;
 
-  if (loadingPackets) {
+  if (loadingPackets && packets.length === 0) {
     return (
       <div className="telemetry-loading glassmorphism" style={{ padding: '8rem 2rem', display: 'flex', flexDirection: 'column', justifyContent: 'center', alignItems: 'center', gap: '15px' }}>
         <div className="loader"></div>
@@ -310,8 +313,8 @@ const DataLoggerViewer = ({
         {/* Pagination Controls */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', borderTop: '1px solid var(--card-border)', paddingTop: '10px' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.75rem', color: 'var(--text-secondary)' }}>
-            <span>Page {currentPage}</span>
-            <span>Showing: {paginatedPackets.length}</span>
+            <span>Page {currentPage} of {totalPages}</span>
+            <span>{startRow}–{endRow} of {(totalRecords ?? 0).toLocaleString()}</span>
           </div>
           <div style={{ display: 'flex', gap: '5px' }}>
             <button
@@ -324,7 +327,7 @@ const DataLoggerViewer = ({
             </button>
             <button
               className="btn-pagination"
-              disabled={!hasMore}
+              disabled={!hasMore || currentPage >= totalPages}
               onClick={() => setCurrentPage(prev => prev + 1)}
               style={{ flex: 1, padding: '6px', fontSize: '0.75rem', fontWeight: 600 }}
             >

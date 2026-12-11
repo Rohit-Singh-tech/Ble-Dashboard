@@ -13,7 +13,6 @@ export function useSensorData({
   overviewStartTime,
   overviewEndTime,
   selectedAppId,
-  activeCategory,
   inspectorPage,
   inspectorLimit,
   inspectorSortOrder,
@@ -40,7 +39,7 @@ export function useSensorData({
 
   const overviewFilterKey = JSON.stringify([
     overviewLimit, overviewSortOrder, overviewSearch, overviewDeviceId,
-    overviewStartTime, overviewEndTime, selectedAppId, activeCategory
+    overviewStartTime, overviewEndTime, selectedAppId
   ]);
   const inspectorFilterKey = JSON.stringify([
     inspectorLimit, inspectorSortOrder, inspectorSearch, inspectorDeviceId,
@@ -55,10 +54,12 @@ export function useSensorData({
     inspectorCursorsRef.current = [null];
   }, [inspectorFilterKey]);
 
-  const fetchPackets = useCallback(async () => {
+  const fetchPackets = useCallback(async ({ background = false } = {}) => {
     if (!token) return;
     try {
-      setLoadingPackets(true);
+      if (!background) {
+        setLoadingPackets(true);
+      }
       if (viewMode === 'overview') {
         const limit = overviewLimit;
         const cursor = overviewCursorsRef.current[overviewPage - 1] || null;
@@ -147,12 +148,14 @@ export function useSensorData({
     } catch (error) {
       console.error('Error fetching telemetry packets:', error);
     } finally {
-      setLoadingPackets(false);
+      if (!background) {
+        setLoadingPackets(false);
+      }
     }
   }, [
     token, viewMode, overviewPage, overviewLimit, overviewSortField, overviewSortOrder,
     overviewSearch, overviewDeviceId, overviewStartTime, overviewEndTime, selectedAppId,
-    activeCategory, inspectorPage, inspectorLimit, inspectorSortOrder, inspectorSearch,
+    inspectorPage, inspectorLimit, inspectorSortOrder, inspectorSearch,
     inspectorDeviceId, inspectorStartTime, inspectorEndTime,
   ]);
 
@@ -204,7 +207,7 @@ export function useSensorData({
     const interval = setInterval(() => {
       if (document.hidden || !document.hasFocus()) return;
       if (viewMode === 'overview' || viewMode === 'datalogger') {
-        fetchPacketsRef.current();
+        fetchPacketsRef.current({ background: true });
       }
     }, 10000);
     return () => clearInterval(interval);

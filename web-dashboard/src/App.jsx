@@ -47,7 +47,6 @@ function App() {
   
   // Telemetry & Modal Selection State
   const [selectedSensor, setSelectedSensor] = useState(null);
-  const [activeCategory, setActiveCategory] = useState('All');
   const [selectedAppId, setSelectedAppId] = useState('All');
   const [selectedDlPacket, setSelectedDlPacket] = useState(null);
 
@@ -94,7 +93,6 @@ function App() {
     overviewStartTime,
     overviewEndTime,
     selectedAppId,
-    activeCategory,
     inspectorPage,
     inspectorLimit,
     inspectorSortOrder,
@@ -236,7 +234,7 @@ function App() {
   useEffect(() => {
     setSelectedSensor(null);
     setOverviewPage(1);
-  }, [selectedAppId, activeCategory, overviewSearch, overviewLimit, overviewSortOrder, overviewDeviceId, overviewStartTime, overviewEndTime]);
+  }, [selectedAppId, overviewSearch, overviewLimit, overviewSortOrder, overviewDeviceId, overviewStartTime, overviewEndTime]);
 
   useEffect(() => {
     setSelectedDlPacket(null);
@@ -373,8 +371,6 @@ function App() {
               theme={theme}
               packets={packets}
               loadingPackets={loadingPackets}
-              activeCategory={activeCategory}
-              setActiveCategory={setActiveCategory}
               selectedAppId={selectedAppId}
               setSelectedAppId={setSelectedAppId}
               setSelectedSensor={setSelectedSensor}
