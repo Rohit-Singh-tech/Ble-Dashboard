@@ -1,0 +1,224 @@
+import json
+from fastapi.testclient import TestClient
+from app.main import app
+from app.repositories.app_repo import AppRepository
+from app.workers.export_worker import handler as export_handler
+from app.workers.ingest_worker import handler as ingest_handler
+from tests.test_binary_codec import make_246_hex_packet
+
+
+def _create_admin_and_token(client: TestClient):
+    repo = AppRepository()
+    repo.ensure_default_admin()
+    res = client.post(
+        "/api/auth/login",
+        json={"identifier": "admin@example.com", "password": "AdminChangeMe123!"},
+    )
+    assert res.status_code == 200
+    return res.json()["access_token"]
+
+
+def test_ingestion_requires_api_key_or_jwt(aws_fakes):
+    client = TestClient(app)
+    res = client.post("/api/packets", json={"data": {"rawData": "00"}})
+    assert res.status_code == 401
+
+
+def test_end_to_end_direct_ingest_query_inspect_and_async_csv_export(aws_fakes):
+    client = TestClient(app)
+    jwt_token = _create_admin_and_token(client)
+    jwt_headers = {"Authorization": f"Bearer {jwt_token}"}
+
+    # 1. Mobile app posts burst with Alternative 1 ble_received_at using X-API-Key
+    p0 = make_246_hex_packet(device_id=15, packet_idx=1, total_packets=2)
+    p1 = make_246_hex_packet(device_id=15, packet_idx=2, total_packets=2)
+    ingest_res = client.post(
+        "/api/packets",
+        headers={"X-API-Key": "test-device-api-key"},
+        json={
+            "ble_received_at": "2026-12-10T06:00:00Z",
+            "data": {
+                "data": {
+                    "appId": "ble-android-v2",
+                    "type": "DataLogger",
+                    "rawData": f"{p0} {p1}",
+                }
+            },
+        },
+    )
+    assert ingest_res.status_code == 202
+    job_id = ingest_res.json()["job_id"]
+    assert len(aws_fakes["sqs"].messages) == 1
+
+    # 2. Simulate SQS triggering IngestWorker Lambda
+    sqs_msg = aws_fakes["sqs"].messages[0]["MessageBody"]
+    worker_out = ingest_handler({"Records": [{"messageId": "m1", "body": sqs_msg}]})
+    assert worker_out == {"batchItemFailures": []}
+
+    # 3. Verify job status updated to processed and converted X,Y,Z CSV saved to S3
+    job_res = client.get(f"/api/jobs/INGEST/{job_id}", headers=jwt_headers)
+    assert job_res.status_code == 200
+    assert job_res.json()["status"] == "processed"
+    assert job_res.json()["packet_count"] == 2
+    conv_keys = job_res.json()["metadata"]["converted_s3_keys"]
+    assert len(conv_keys) == 1
+    assert conv_keys[0].startswith("converted/2026/12/10/device_15/")
+    conv_csv = aws_fakes["s3"].objects[("blesense-data-test", conv_keys[0])]["Body"].decode("utf-8")
+    assert len(conv_csv.strip().splitlines()) == 161
+
+    # 4. Verify device registration & overview query (DayOverviewIndex + DEV#15)
+    dev_res = client.get("/api/packets/devices", headers=jwt_headers)
+    assert dev_res.status_code == 200
+    assert "15" in dev_res.json()
+
+    list_res = client.get(
+        "/api/packets",
+        params={"deviceId": "15", "startTime": "2026-12-10T00:00:00Z", "endTime": "2026-12-10T23:59:59Z"},
+        headers=jwt_headers,
+    )
+    assert list_res.status_code == 200
+    records = list_res.json()["records"]
+    assert len(records) == 2
+    assert records[0]["recorded_at"] == "2026-12-10T06:00:00Z"  # packet 2 (newest)
+    assert records[1]["recorded_at"] == "2026-12-10T05:59:52Z"  # packet 1 (8s earlier)
+
+    # 5. Inspect single packet (unpacks 240B binary -> 80 XYZ points)
+    sk = records[0]["sk"]
+    detail_res = client.get(
+        "/api/packets/datalogger/detail",
+        params={"deviceId": "15", "sk": sk},
+        headers=jwt_headers,
+    )
+    assert detail_res.status_code == 200
+    assert len(detail_res.json()["points"]) == 80
+    assert detail_res.json()["points"][0] == {"point_index": 0, "x": 60, "y": -12, "z": -128}
+
+    # 6. Trigger async CSV export -> run ExportWorker -> verify Presigned URL
+    exp_res = client.post(
+        "/api/packets/datalogger/export",
+        json={"device_id": "15", "start_time": "2026-12-10T00:00:00Z", "end_time": "2026-12-10T23:59:59Z", "mode": "points"},
+        headers=jwt_headers,
+    )
+    assert exp_res.status_code == 202
+    exp_job_id = exp_res.json()["job_id"]
+    exp_sqs_body = aws_fakes["sqs"].messages[-1]["MessageBody"]
+
+    exp_worker_out = export_handler({"Records": [{"messageId": "m2", "body": exp_sqs_body}]})
+    assert exp_worker_out == {"batchItemFailures": []}
+
+    exp_status = client.get(f"/api/jobs/EXPORT/{exp_job_id}", headers=jwt_headers).json()
+    assert exp_status["status"] == "completed"
+    assert exp_status["download_url"].startswith("https://s3.test/blesense-data-test/exports/")
+
+    csv_bytes = aws_fakes["s3"].objects[("blesense-data-test", exp_status["s3_key"])]["Body"].decode("utf-8")
+    lines = csv_bytes.strip().splitlines()
+    # 1 CSV header + (2 packets * 80 points) = 161 lines
+    assert len(lines) == 161
+
+
+def test_presigned_s3_upload_event_triggers_ingest_worker(aws_fakes):
+    client = TestClient(app)
+    jwt_token = _create_admin_and_token(client)
+
+    # 1. Request presigned S3 upload URL with ble_received_at metadata
+    presign_res = client.post(
+        "/api/uploads/presign",
+        headers={"X-API-Key": "test-device-api-key"},
+        json={"device_id": "22", "ble_received_at": "2026-12-10T09:00:00Z"},
+    )
+    assert presign_res.status_code == 200
+    data = presign_res.json()
+    s3_key = data["s3_key"]
+    job_id = data["job_id"]
+
+    # 2. Simulate mobile app uploading burst directly to S3
+    p0 = make_246_hex_packet(device_id=22, packet_idx=10, total_packets=10)
+    aws_fakes["s3"].put_object(
+        Bucket="blesense-data-test",
+        Key=s3_key,
+        Body=json.dumps({"data": {"appId": "app-presign", "rawData": p0}}).encode("utf-8"),
+    )
+
+    # 3. Simulate S3 ObjectCreated -> SQS event reaching IngestWorker
+    s3_event_body = json.dumps({
+        "Records": [{"s3": {"bucket": {"name": "blesense-data-test"}, "object": {"key": s3_key}}}]
+    })
+    out = ingest_handler({"Records": [{"messageId": "m-s3", "body": s3_event_body}]})
+    assert out == {"batchItemFailures": []}
+
+    # 4. Verify packet saved with presigned ble_received_at
+    res = client.get(
+        "/api/packets",
+        params={"deviceId": "22"},
+        headers={"Authorization": f"Bearer {jwt_token}"},
+    )
+    assert res.status_code == 200
+    assert res.json()["records"][0]["recorded_at"] == "2026-12-10T09:00:00Z"
+
+    job = client.get(f"/api/jobs/INGEST/{job_id}", headers={"Authorization": f"Bearer {jwt_token}"}).json()
+    assert job["status"] == "processed"
+
+
+def test_tag_registry_crud(aws_fakes):
+    client = TestClient(app)
+    token = _create_admin_and_token(client)
+    headers = {"Authorization": f"Bearer {token}"}
+
+    res = client.post(
+        "/api/registry",
+        json={"device_id": "15", "name": "Cow-Alpha", "breed": "Sahiwal", "location": "Barn-A"},
+        headers=headers,
+    )
+    assert res.status_code == 200
+    assert res.json()["name"] == "Cow-Alpha"
+
+    list_res = client.get("/api/registry", headers=headers)
+    assert len(list_res.json()) == 1
+
+    del_res = client.delete("/api/registry/15", headers=headers)
+    assert del_res.status_code == 200
+    assert client.get("/api/registry", headers=headers).json() == []
+
+
+def test_rohit_x_upload_time_header_end_to_end(aws_fakes):
+    client = TestClient(app)
+    token = _create_admin_and_token(client)
+    jwt_headers = {"Authorization": f"Bearer {token}"}
+
+    p1 = make_246_hex_packet(device_id=11, packet_idx=1, total_packets=500)
+    p500 = make_246_hex_packet(device_id=11, packet_idx=500, total_packets=500)
+
+    # Send Chunk 1 (packet 500) and Chunk 0 (packet 1) with X-Upload-Time header (+05:30)
+    for pkt_id, raw in [(500, p500), (1, p1)]:
+        r = client.post(
+            "/api/packets",
+            headers={
+                "X-API-Key": "test-device-api-key",
+                "X-Upload-Time": "2026-12-10T14:40:07.123+05:30",
+            },
+            json=[{
+                "data": {
+                    "type": "DataLogger",
+                    "appId": "rohit-android",
+                    "packetId": pkt_id,
+                    "totalPackets": 500,
+                    "deviceId": "11",
+                    "rawData": raw,
+                }
+            }],
+        )
+        assert r.status_code == 202
+
+    sqs_records = [
+        {"messageId": f"msg-{i}", "body": m["MessageBody"]}
+        for i, m in enumerate(aws_fakes["sqs"].messages)
+    ]
+    assert ingest_handler({"Records": sqs_records}) == {"batchItemFailures": []}
+
+    res = client.get("/api/packets", params={"deviceId": "11"}, headers=jwt_headers)
+    assert res.status_code == 200
+    recs = res.json()["records"]
+    assert len(recs) == 2
+    assert recs[0]["recorded_at"] == "2026-12-10T09:10:07Z"
+    assert recs[1]["recorded_at"] == "2026-12-10T08:03:35Z"
+    assert recs[0]["ts_source"] == "x_upload_time"

@@ -1,0 +1,371 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  BLE Sense Ecosystem - Serverless AWS Backend
+  (API Gateway HTTP API + FastAPI Lambda + S3 + SQS + DLQ + DynamoDB On-Demand)
+
+Parameters:
+  Environment:
+    Type: String
+    Default: dev
+    AllowedValues:
+      - dev
+      - prod
+    Description: Deployment environment name
+
+  JwtSecretKey:
+    Type: String
+    NoEcho: true
+    Default: change-me-in-production-use-secrets-manager
+    Description: Secret key for signing JWT tokens
+
+  IngestionApiKey:
+    Type: String
+    NoEcho: true
+    Default: change-me-device-api-key
+    Description: API key required by BleSense mobile app / gateways for ingestion
+
+  SesFromEmail:
+    Type: String
+    Default: noreply@example.com
+    Description: Verified Amazon SES sender email address
+
+  FrontendUrl:
+    Type: String
+    Default: https://blesense.example.com
+    Description: Frontend dashboard base URL for CORS and email verification links
+
+  DefaultAdminUsername:
+    Type: String
+    Default: admin
+
+  DefaultAdminEmail:
+    Type: String
+    Default: admin@example.com
+
+  DefaultAdminPassword:
+    Type: String
+    NoEcho: true
+    Default: AdminChangeMe123!
+
+Globals:
+  Function:
+    Runtime: python3.12
+    Architectures:
+      - arm64
+    Environment:
+      Variables:
+        ENVIRONMENT: !Ref Environment
+        DATA_BUCKET_NAME: !Sub "blesense-data-${Environment}-${AWS::AccountId}-${AWS::Region}"
+        TELEMETRY_TABLE_NAME: !Sub "BleSense_Telemetry_${Environment}"
+        APP_TABLE_NAME: !Sub "BleSense_App_${Environment}"
+        INGEST_QUEUE_URL: !Ref IngestQueue
+        EXPORT_QUEUE_URL: !Ref ExportQueue
+        JWT_SECRET_KEY: !Ref JwtSecretKey
+        INGESTION_API_KEY: !Ref IngestionApiKey
+        SES_FROM_EMAIL: !Ref SesFromEmail
+        FRONTEND_URL: !Ref FrontendUrl
+        DEFAULT_ADMIN_USERNAME: !Ref DefaultAdminUsername
+        DEFAULT_ADMIN_EMAIL: !Ref DefaultAdminEmail
+        DEFAULT_ADMIN_PASSWORD: !Ref DefaultAdminPassword
+
+Resources:
+  # ------------------------------------------------------------------
+  # 1. Amazon SQS Queues & Dead-Letter Queues (Zero Packet Loss)
+  # ------------------------------------------------------------------
+  IngestDLQ:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub "ble-ingest-dlq-${Environment}"
+      MessageRetentionPeriod: 1209600 # 14 days
+
+  IngestQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub "ble-ingest-queue-${Environment}"
+      VisibilityTimeout: 960 # > IngestWorker 900s timeout
+      MessageRetentionPeriod: 345600 # 4 days
+      RedrivePolicy:
+        deadLetterTargetArn: !GetAtt IngestDLQ.Arn
+        maxReceiveCount: 3
+
+  IngestQueuePolicy:
+    Type: AWS::SQS::QueuePolicy
+    Properties:
+      Queues:
+        - !Ref IngestQueue
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: AllowS3ToSendMessage
+            Effect: Allow
+            Principal:
+              Service: s3.amazonaws.com
+            Action: sqs:SendMessage
+            Resource: !GetAtt IngestQueue.Arn
+            Condition:
+              ArnLike:
+                aws:SourceArn: !Sub "arn:aws:s3:::blesense-data-${Environment}-${AWS::AccountId}-${AWS::Region}"
+
+  ExportDLQ:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub "ble-export-dlq-${Environment}"
+      MessageRetentionPeriod: 1209600
+
+  ExportQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub "ble-export-queue-${Environment}"
+      VisibilityTimeout: 960
+      MessageRetentionPeriod: 86400
+      RedrivePolicy:
+        deadLetterTargetArn: !GetAtt ExportDLQ.Arn
+        maxReceiveCount: 3
+
+  # ------------------------------------------------------------------
+  # 2. Amazon S3 Bucket (Raw Burst Payloads + Cold Archive + CSV Exports)
+  # ------------------------------------------------------------------
+  BleSenseDataBucket:
+    Type: AWS::S3::Bucket
+    DependsOn: IngestQueuePolicy
+    Properties:
+      BucketName: !Sub "blesense-data-${Environment}-${AWS::AccountId}-${AWS::Region}"
+      CorsConfiguration:
+        CorsRules:
+          - AllowedHeaders:
+              - "*"
+            AllowedMethods:
+              - GET
+              - PUT
+              - HEAD
+            AllowedOrigins:
+              - "*"
+            ExposedHeaders:
+              - ETag
+              - Content-Disposition
+            MaxAge: 3600
+      LifecycleConfiguration:
+        Rules:
+          - Id: ArchiveRawToGlacierIR
+            Prefix: raw/
+            Status: Enabled
+            Transitions:
+              - StorageClass: GLACIER_IR
+                TransitionInDays: 30
+          - Id: ExpireTempExports
+            Prefix: exports/
+            Status: Enabled
+            ExpirationInDays: 1
+      NotificationConfiguration:
+        QueueConfigurations:
+          - Event: s3:ObjectCreated:*
+            Filter:
+              S3Key:
+                Rules:
+                  - Name: prefix
+                    Value: raw/presigned/
+            Queue: !GetAtt IngestQueue.Arn
+
+  # ------------------------------------------------------------------
+  # 3. Amazon DynamoDB Tables (On-Demand + TTL + GSI)
+  # ------------------------------------------------------------------
+  BleSenseTelemetryTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub "BleSense_Telemetry_${Environment}"
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: PK
+          AttributeType: S
+        - AttributeName: SK
+          AttributeType: S
+        - AttributeName: GSI1PK
+          AttributeType: S
+        - AttributeName: GSI1SK
+          AttributeType: S
+      KeySchema:
+        - AttributeName: PK
+          KeyType: HASH
+        - AttributeName: SK
+          KeyType: RANGE
+      GlobalSecondaryIndexes:
+        - IndexName: DayOverviewIndex
+          KeySchema:
+            - AttributeName: GSI1PK
+              KeyType: HASH
+            - AttributeName: GSI1SK
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+      TimeToLiveSpecification:
+        AttributeName: ttl
+        Enabled: true
+
+  BleSenseAppTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub "BleSense_App_${Environment}"
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: PK
+          AttributeType: S
+        - AttributeName: SK
+          AttributeType: S
+        - AttributeName: GSI1PK
+          AttributeType: S
+        - AttributeName: GSI1SK
+          AttributeType: S
+      KeySchema:
+        - AttributeName: PK
+          KeyType: HASH
+        - AttributeName: SK
+          KeyType: RANGE
+      GlobalSecondaryIndexes:
+        - IndexName: StatusIndex
+          KeySchema:
+            - AttributeName: GSI1PK
+              KeyType: HASH
+            - AttributeName: GSI1SK
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+      TimeToLiveSpecification:
+        AttributeName: ttl
+        Enabled: true
+
+  # ------------------------------------------------------------------
+  # 4. API Gateway (HTTP API) + FastAPI Lambda
+  # ------------------------------------------------------------------
+  BleSenseHttpApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      StageName: $default
+      CorsConfiguration:
+        AllowOrigins:
+          - "*"
+        AllowHeaders:
+          - Authorization
+          - Content-Type
+          - X-API-Key
+          - X-Upload-Time
+          - X-Local-Uploaded
+        AllowMethods:
+          - GET
+          - POST
+          - PUT
+          - DELETE
+          - OPTIONS
+
+  ApiFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub "blesense-api-${Environment}"
+      CodeUri: backend/
+      Handler: app.main.handler
+      MemorySize: 512
+      Timeout: 29
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref BleSenseTelemetryTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref BleSenseAppTable
+        - S3CrudPolicy:
+            BucketName: !Sub "blesense-data-${Environment}-${AWS::AccountId}-${AWS::Region}"
+        - SQSSendMessagePolicy:
+            QueueName: !GetAtt IngestQueue.QueueName
+        - SQSSendMessagePolicy:
+            QueueName: !GetAtt ExportQueue.QueueName
+        - Statement:
+            - Effect: Allow
+              Action:
+                - ses:SendEmail
+                - ses:SendRawEmail
+              Resource: "*"
+      Events:
+        RootProxy:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BleSenseHttpApi
+            Path: /
+            Method: ANY
+        CatchAllProxy:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BleSenseHttpApi
+            Path: /{proxy+}
+            Method: ANY
+
+  # ------------------------------------------------------------------
+  # 5. SQS Background Workers (Hex Decode + Async CSV Export)
+  # ------------------------------------------------------------------
+  IngestWorkerFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub "blesense-ingest-worker-${Environment}"
+      CodeUri: backend/
+      Handler: app.workers.ingest_worker.handler
+      MemorySize: 1024
+      Timeout: 900
+      ReservedConcurrentExecutions: 10
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref BleSenseTelemetryTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref BleSenseAppTable
+        - S3CrudPolicy:
+            BucketName: !Sub "blesense-data-${Environment}-${AWS::AccountId}-${AWS::Region}"
+        - SQSSendMessagePolicy:
+            QueueName: !GetAtt IngestQueue.QueueName
+      Events:
+        IngestQueueEvent:
+          Type: SQS
+          Properties:
+            Queue: !GetAtt IngestQueue.Arn
+            BatchSize: 5
+            FunctionResponseTypes:
+              - ReportBatchItemFailures
+
+  ExportWorkerFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub "blesense-export-worker-${Environment}"
+      CodeUri: backend/
+      Handler: app.workers.export_worker.handler
+      MemorySize: 1024
+      Timeout: 900
+      Policies:
+        - DynamoDBReadPolicy:
+            TableName: !Ref BleSenseTelemetryTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref BleSenseAppTable
+        - S3CrudPolicy:
+            BucketName: !Sub "blesense-data-${Environment}-${AWS::AccountId}-${AWS::Region}"
+      Events:
+        ExportQueueEvent:
+          Type: SQS
+          Properties:
+            Queue: !GetAtt ExportQueue.Arn
+            BatchSize: 1
+            FunctionResponseTypes:
+              - ReportBatchItemFailures
+
+Outputs:
+  ApiEndpointUrl:
+    Description: Base URL for the BLE Sense Serverless API
+    Value: !Sub "https://${BleSenseHttpApi}.execute-api.${AWS::Region}.amazonaws.com"
+  DataBucketName:
+    Description: S3 Bucket for raw burst payloads, archives, and CSV exports
+    Value: !Ref BleSenseDataBucket
+  TelemetryTableName:
+    Description: DynamoDB Telemetry Table
+    Value: !Ref BleSenseTelemetryTable
+  AppTableName:
+    Description: DynamoDB Metadata & Jobs Table
+    Value: !Ref BleSenseAppTable
+  IngestQueueUrl:
+    Description: SQS Ingest Queue URL
+    Value: !Ref IngestQueue
+  ExportQueueUrl:
+    Description: SQS Export Queue URL
+    Value: !Ref ExportQueue
