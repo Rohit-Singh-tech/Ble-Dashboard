@@ -48,7 +48,7 @@ function App() {
   // Telemetry & Modal Selection State
   const [selectedSensor, setSelectedSensor] = useState(null);
   const [activeCategory, setActiveCategory] = useState('All');
-  const selectedAppId = 'All';
+  const [selectedAppId, setSelectedAppId] = useState('All');
   const [selectedDlPacket, setSelectedDlPacket] = useState(null);
 
   // Overview Tab Pagination & Filter State
@@ -75,13 +75,13 @@ function App() {
 
   const {
     packets,
-    statsPackets,
     loadingPackets,
     overviewTotal,
     inspectorTotal,
     overviewHasMore,
     inspectorHasMore,
     deviceIdsList,
+    appIdsList,
   } = useSensorData({
     token,
     viewMode,
@@ -316,7 +316,7 @@ function App() {
   // RENDER AUTHENTICATED DASHBOARD
   const availableDeviceIds = Array.from(new Set([
     ...deviceIdsList,
-    ...[...packets, ...statsPackets]
+    ...packets
       .map(p => p.device_id || p.displayData?.deviceId)
       .filter(id => id && id !== 'Unknown'),
   ])).sort((a, b) => {
@@ -328,8 +328,12 @@ function App() {
     return String(a).localeCompare(String(b));
   });
 
-  const headerSelectedDeviceId = viewMode === 'datalogger' ? inspectorDeviceId : overviewDeviceId;
-  const headerSetSelectedDeviceId = viewMode === 'datalogger' ? setInspectorDeviceId : setOverviewDeviceId;
+  const availableAppIds = Array.from(new Set([
+    ...appIdsList,
+    ...packets
+      .map(p => p.appId)
+      .filter(id => id && id !== 'Unknown'),
+  ])).sort();
 
   return (
     <div className={`dashboard-wrapper ${sidebarCollapsed ? 'sidebar-collapsed' : ''} ${theme === 'light' ? 'light-theme' : ''}`}>
@@ -355,10 +359,9 @@ function App() {
             packets={packets}
             theme={theme}
             setTheme={setTheme}
-            selectedDeviceId={headerSelectedDeviceId}
-            setSelectedDeviceId={headerSetSelectedDeviceId}
-            deviceIdsList={availableDeviceIds}
-            tagRegistry={tagRegistry}
+            selectedAppId={selectedAppId}
+            setSelectedAppId={setSelectedAppId}
+            appIdsList={availableAppIds}
             totalRecords={overviewTotal}
             inspectorTotal={inspectorTotal}
             onToggleMobile={() => setMobileMenuOpen(prev => !prev)}
@@ -369,11 +372,11 @@ function App() {
             <Overview 
               theme={theme}
               packets={packets}
-              statsPackets={statsPackets}
               loadingPackets={loadingPackets}
               activeCategory={activeCategory}
               setActiveCategory={setActiveCategory}
               selectedAppId={selectedAppId}
+              setSelectedAppId={setSelectedAppId}
               setSelectedSensor={setSelectedSensor}
               currentPage={overviewPage}
               setCurrentPage={setOverviewPage}
@@ -428,6 +431,7 @@ function App() {
 
           {viewMode === 'export' && (
             <DataExport 
+              theme={theme}
               deviceIdsList={availableDeviceIds}
               tagRegistry={tagRegistry}
               showNotification={showNotification}

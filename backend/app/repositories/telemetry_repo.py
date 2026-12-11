@@ -1,9 +1,10 @@
 import base64
 import json
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
-from boto3.dynamodb.conditions import Key
+from boto3.dynamodb.conditions import Attr, Key
 from boto3.dynamodb.types import Binary
 from app.config import settings
 from app.db.aws_clients import get_telemetry_table
@@ -33,6 +34,47 @@ def _extract_bytes(val: Any) -> bytes:
     if isinstance(val, (bytes, bytearray, memoryview)):
         return bytes(val)
     return b""
+
+
+def _normalize_iso_utc(ts: Optional[str]) -> Optional[str]:
+    if not ts:
+        return None
+    parsed = parse_utc_timestamp(ts)
+    if parsed is not None:
+        return parsed.strftime("%Y-%m-%dT%H:%M:%SZ")
+    return ts
+
+
+def _build_day_buckets(
+    start_time: Optional[str],
+    end_time: Optional[str],
+    sort_order: str,
+    max_day_lookback: int,
+) -> List[str]:
+    now_utc = datetime.now(timezone.utc)
+    end_dt = parse_utc_timestamp(end_time) or now_utc
+    start_dt = parse_utc_timestamp(start_time) or (end_dt - timedelta(days=max_day_lookback - 1))
+
+    days: List[str] = []
+    curr = start_dt.date()
+    end_date = end_dt.date()
+    while curr <= end_date:
+        days.append(curr.strftime("%Y-%m-%d"))
+        curr += timedelta(days=1)
+
+    if sort_order == "desc":
+        days.reverse()
+    return days
+
+
+def _matches_item(item: Dict[str, Any], app_id: Optional[str], search: Optional[str]) -> bool:
+    if app_id and app_id != "All" and item.get("app_id") != app_id:
+        return False
+    if search:
+        q = search.lower()
+        if q not in str(item.get("device_id", "")).lower() and q not in str(item.get("app_id", "")).lower():
+            return False
+    return True
 
 
 def _format_header(item: Dict[str, Any], include_points: bool = False) -> Dict[str, Any]:
@@ -124,29 +166,51 @@ class TelemetryRepository:
         sort_order: str = "desc",
         cursor: Optional[str] = None,
         include_points: bool = False,
+        app_id: Optional[str] = None,
+        search: Optional[str] = None,
     ) -> Tuple[List[Dict[str, Any]], Optional[str]]:
+        start_iso = _normalize_iso_utc(start_time)
+        end_iso = _normalize_iso_utc(end_time)
         pk = f"DEV#{device_id}"
-        if start_time and end_time:
-            kce = Key("PK").eq(pk) & Key("SK").between(f"TS#{start_time}", f"TS#{end_time}~")
-        elif start_time:
-            kce = Key("PK").eq(pk) & Key("SK").gte(f"TS#{start_time}")
-        elif end_time:
-            kce = Key("PK").eq(pk) & Key("SK").lte(f"TS#{end_time}~")
+        if start_iso and end_iso:
+            kce = Key("PK").eq(pk) & Key("SK").between(f"TS#{start_iso}", f"TS#{end_iso}~")
+        elif start_iso:
+            kce = Key("PK").eq(pk) & Key("SK").gte(f"TS#{start_iso}")
+        elif end_iso:
+            kce = Key("PK").eq(pk) & Key("SK").lte(f"TS#{end_iso}~")
         else:
             kce = Key("PK").eq(pk)
 
-        kwargs: Dict[str, Any] = {
-            "KeyConditionExpression": kce,
-            "ScanIndexForward": sort_order == "asc",
-            "Limit": limit,
-        }
-        lek = _decode_cursor(cursor)
-        if lek:
-            kwargs["ExclusiveStartKey"] = lek
+        has_app_filter = bool(app_id and app_id != "All")
+        has_search = bool(search)
+        filter_expr = Attr("app_id").eq(app_id) if has_app_filter else None
 
-        res = self.table.query(**kwargs)
-        items = [_format_header(it, include_points=include_points) for it in res.get("Items", [])]
-        return items, _encode_cursor(res.get("LastEvaluatedKey"))
+        lek = _decode_cursor(cursor)
+        collected: List[Dict[str, Any]] = []
+        next_lek = None
+
+        while len(collected) < limit:
+            kwargs: Dict[str, Any] = {
+                "KeyConditionExpression": kce,
+                "ScanIndexForward": sort_order == "asc",
+                "Limit": limit - len(collected),
+            }
+            if filter_expr is not None:
+                kwargs["FilterExpression"] = filter_expr
+            if lek:
+                kwargs["ExclusiveStartKey"] = lek
+
+            res = self.table.query(**kwargs)
+            for it in res.get("Items", []):
+                if not has_search or _matches_item(it, app_id=None, search=search):
+                    collected.append(_format_header(it, include_points=include_points))
+
+            next_lek = res.get("LastEvaluatedKey")
+            if not next_lek:
+                break
+            lek = next_lek
+
+        return collected, _encode_cursor(next_lek)
 
     def query_overview(
         self,
@@ -157,7 +221,9 @@ class TelemetryRepository:
         sort_order: str = "desc",
         cursor: Optional[str] = None,
         include_points: bool = False,
-        max_day_lookback: int = 14,
+        max_day_lookback: int = 90,
+        app_id: Optional[str] = None,
+        search: Optional[str] = None,
     ) -> Tuple[List[Dict[str, Any]], Optional[str]]:
         """
         Query either a single device partition or walk UTC day-buckets via DayOverviewIndex.
@@ -171,21 +237,17 @@ class TelemetryRepository:
                 sort_order=sort_order,
                 cursor=cursor,
                 include_points=include_points,
+                app_id=app_id,
+                search=search,
             )
 
-        now_utc = datetime.now(timezone.utc)
-        end_dt = parse_utc_timestamp(end_time) or now_utc
-        start_dt = parse_utc_timestamp(start_time) or (end_dt - timedelta(days=max_day_lookback - 1))
+        start_iso = _normalize_iso_utc(start_time)
+        end_iso = _normalize_iso_utc(end_time)
+        days = _build_day_buckets(start_iso, end_iso, sort_order, max_day_lookback)
 
-        days: List[str] = []
-        curr = start_dt.date()
-        end_date = end_dt.date()
-        while curr <= end_date:
-            days.append(curr.strftime("%Y-%m-%d"))
-            curr += timedelta(days=1)
-
-        if sort_order == "desc":
-            days.reverse()
+        has_app_filter = bool(app_id and app_id != "All")
+        has_search = bool(search)
+        filter_expr = Attr("app_id").eq(app_id) if has_app_filter else None
 
         cursor_state = _decode_cursor(cursor) or {}
         day_idx = int(cursor_state.get("day_idx", 0))
@@ -199,12 +261,12 @@ class TelemetryRepository:
             remaining = limit - len(collected)
             kce = Key("GSI1PK").eq(f"DAY#{day_str}")
 
-            if start_time and end_time:
-                kce = kce & Key("GSI1SK").between(f"TS#{start_time}", f"TS#{end_time}~")
-            elif start_time:
-                kce = kce & Key("GSI1SK").gte(f"TS#{start_time}")
-            elif end_time:
-                kce = kce & Key("GSI1SK").lte(f"TS#{end_time}~")
+            if start_iso and end_iso:
+                kce = kce & Key("GSI1SK").between(f"TS#{start_iso}", f"TS#{end_iso}~")
+            elif start_iso:
+                kce = kce & Key("GSI1SK").gte(f"TS#{start_iso}")
+            elif end_iso:
+                kce = kce & Key("GSI1SK").lte(f"TS#{end_iso}~")
 
             kwargs: Dict[str, Any] = {
                 "IndexName": "DayOverviewIndex",
@@ -212,12 +274,15 @@ class TelemetryRepository:
                 "ScanIndexForward": sort_order == "asc",
                 "Limit": remaining,
             }
+            if filter_expr is not None:
+                kwargs["FilterExpression"] = filter_expr
             if lek:
                 kwargs["ExclusiveStartKey"] = lek
 
             res = self.table.query(**kwargs)
             for it in res.get("Items", []):
-                collected.append(_format_header(it, include_points=include_points))
+                if not has_search or _matches_item(it, app_id=None, search=search):
+                    collected.append(_format_header(it, include_points=include_points))
 
             res_lek = res.get("LastEvaluatedKey")
             if res_lek and len(collected) >= limit:
@@ -233,6 +298,137 @@ class TelemetryRepository:
                     break
 
         return collected, _encode_cursor(next_cursor_obj)
+
+    def count_overview(
+        self,
+        device_id: Optional[str] = None,
+        start_time: Optional[str] = None,
+        end_time: Optional[str] = None,
+        max_day_lookback: int = 90,
+        app_id: Optional[str] = None,
+        search: Optional[str] = None,
+    ) -> int:
+        """Count all telemetry packets in DynamoDB matching the supplied filters."""
+        start_iso = _normalize_iso_utc(start_time)
+        end_iso = _normalize_iso_utc(end_time)
+        has_app_filter = bool(app_id and app_id != "All")
+        has_search = bool(search)
+        filter_expr = Attr("app_id").eq(app_id) if has_app_filter else None
+        table = self.table
+
+        if device_id and device_id != "All":
+            pk = f"DEV#{device_id}"
+            if start_iso and end_iso:
+                kce = Key("PK").eq(pk) & Key("SK").between(f"TS#{start_iso}", f"TS#{end_iso}~")
+            elif start_iso:
+                kce = Key("PK").eq(pk) & Key("SK").gte(f"TS#{start_iso}")
+            elif end_iso:
+                kce = Key("PK").eq(pk) & Key("SK").lte(f"TS#{end_iso}~")
+            else:
+                kce = Key("PK").eq(pk)
+
+            total = 0
+            lek = None
+            while True:
+                kwargs: Dict[str, Any] = {"KeyConditionExpression": kce}
+                if filter_expr is not None:
+                    kwargs["FilterExpression"] = filter_expr
+                if has_search:
+                    kwargs["ProjectionExpression"] = "app_id, device_id"
+                else:
+                    kwargs["Select"] = "COUNT"
+                if lek:
+                    kwargs["ExclusiveStartKey"] = lek
+                res = table.query(**kwargs)
+                if has_search:
+                    total += sum(1 for it in res.get("Items", []) if _matches_item(it, None, search))
+                else:
+                    total += int(res.get("Count", 0))
+                lek = res.get("LastEvaluatedKey")
+                if not lek:
+                    break
+            return total
+
+        days = _build_day_buckets(start_iso, end_iso, "desc", max_day_lookback)
+
+        def _count_day(day_str: str) -> int:
+            kce = Key("GSI1PK").eq(f"DAY#{day_str}")
+            if start_iso and end_iso:
+                kce = kce & Key("GSI1SK").between(f"TS#{start_iso}", f"TS#{end_iso}~")
+            elif start_iso:
+                kce = kce & Key("GSI1SK").gte(f"TS#{start_iso}")
+            elif end_iso:
+                kce = kce & Key("GSI1SK").lte(f"TS#{end_iso}~")
+
+            day_total = 0
+            lek = None
+            while True:
+                kwargs: Dict[str, Any] = {
+                    "IndexName": "DayOverviewIndex",
+                    "KeyConditionExpression": kce,
+                }
+                if filter_expr is not None:
+                    kwargs["FilterExpression"] = filter_expr
+                if has_search:
+                    kwargs["ProjectionExpression"] = "app_id, device_id"
+                else:
+                    kwargs["Select"] = "COUNT"
+                if lek:
+                    kwargs["ExclusiveStartKey"] = lek
+                res = table.query(**kwargs)
+                if has_search:
+                    day_total += sum(1 for it in res.get("Items", []) if _matches_item(it, None, search))
+                else:
+                    day_total += int(res.get("Count", 0))
+                lek = res.get("LastEvaluatedKey")
+                if not lek:
+                    break
+            return day_total
+
+        if len(days) <= 1:
+            return sum(_count_day(d) for d in days)
+
+        with ThreadPoolExecutor(max_workers=min(8, len(days))) as pool:
+            return sum(pool.map(_count_day, days))
+
+    def discover_sources(self, max_day_lookback: int = 90) -> Tuple[List[str], List[str]]:
+        """Scan DayOverviewIndex projections to discover existing app_ids and device_ids."""
+        days = _build_day_buckets(None, None, "desc", max_day_lookback)
+        table = self.table
+
+        def _scan_day(day_str: str) -> Tuple[set, set]:
+            apps = set()
+            devs = set()
+            lek = None
+            while True:
+                kwargs: Dict[str, Any] = {
+                    "IndexName": "DayOverviewIndex",
+                    "KeyConditionExpression": Key("GSI1PK").eq(f"DAY#{day_str}"),
+                    "ProjectionExpression": "app_id, device_id",
+                }
+                if lek:
+                    kwargs["ExclusiveStartKey"] = lek
+                res = table.query(**kwargs)
+                for it in res.get("Items", []):
+                    aid = it.get("app_id")
+                    did = it.get("device_id")
+                    if aid and aid != "Unknown":
+                        apps.add(str(aid))
+                    if did and did != "Unknown":
+                        devs.add(str(did))
+                lek = res.get("LastEvaluatedKey")
+                if not lek:
+                    break
+            return apps, devs
+
+        all_apps: set = set()
+        all_devs: set = set()
+        with ThreadPoolExecutor(max_workers=min(8, len(days) or 1)) as pool:
+            for apps, devs in pool.map(_scan_day, days):
+                all_apps.update(apps)
+                all_devs.update(devs)
+
+        return sorted(all_apps), sorted(all_devs)
 
     def iter_export_items(
         self,

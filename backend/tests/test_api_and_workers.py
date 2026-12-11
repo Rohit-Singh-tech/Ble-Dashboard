@@ -222,3 +222,63 @@ def test_rohit_x_upload_time_header_end_to_end(aws_fakes):
     assert recs[0]["recorded_at"] == "2026-12-10T09:10:07Z"
     assert recs[1]["recorded_at"] == "2026-12-10T08:03:35Z"
     assert recs[0]["ts_source"] == "x_upload_time"
+
+
+def test_apps_listing_app_filter_and_total_counts(aws_fakes):
+    client = TestClient(app)
+    token = _create_admin_and_token(client)
+    jwt_headers = {"Authorization": f"Bearer {token}"}
+
+    p1 = make_246_hex_packet(device_id=17, packet_idx=1, total_packets=2)
+    p2 = make_246_hex_packet(device_id=17, packet_idx=2, total_packets=2)
+    p3 = make_246_hex_packet(device_id=18, packet_idx=1, total_packets=1)
+
+    for app_id, ts, raw in [
+        ("app-alpha", "2026-12-10T06:00:00Z", f"{p1} {p2}"),
+        ("app-beta", "2026-12-10T07:00:00Z", p3),
+    ]:
+        r = client.post(
+            "/api/packets",
+            headers={"X-API-Key": "test-device-api-key"},
+            json={"ble_received_at": ts, "data": {"appId": app_id, "rawData": raw}},
+        )
+        assert r.status_code == 202
+
+    sqs_records = [
+        {"messageId": f"m-{i}", "body": m["MessageBody"]}
+        for i, m in enumerate(aws_fakes["sqs"].messages)
+    ]
+    assert ingest_handler({"Records": sqs_records}) == {"batchItemFailures": []}
+
+    apps_res = client.get("/api/packets/apps", headers=jwt_headers)
+    assert apps_res.status_code == 200
+    assert apps_res.json() == ["app-alpha", "app-beta"]
+
+    # Total count should reflect all matching packets even when limit=1
+    all_res = client.get(
+        "/api/packets",
+        params={"limit": 1, "startTime": "2026-12-10T00:00:00.000Z", "endTime": "2026-12-10T07:00:00.000Z"},
+        headers=jwt_headers,
+    )
+    assert all_res.status_code == 200
+    assert all_res.json()["count"] == 1
+    assert all_res.json()["total_count"] == 3
+
+    filtered_res = client.get(
+        "/api/packets",
+        params={"appId": "app-alpha", "limit": 1, "startTime": "2026-12-10T00:00:00.000Z", "endTime": "2026-12-10T23:59:59.000Z"},
+        headers=jwt_headers,
+    )
+    assert filtered_res.status_code == 200
+    assert filtered_res.json()["count"] == 1
+    assert filtered_res.json()["total_count"] == 2
+    assert filtered_res.json()["records"][0]["app_id"] == "app-alpha"
+
+    proc_res = client.get(
+        "/api/packets/datalogger/processed",
+        params={"limit": 1, "startTime": "2026-12-10T00:00:00.000Z", "endTime": "2026-12-10T07:00:00.000Z"},
+        headers=jwt_headers,
+    )
+    assert proc_res.status_code == 200
+    assert proc_res.json()["count"] == 1
+    assert proc_res.json()["total_count"] == 3

@@ -37,6 +37,7 @@ def get_processed_headers(
     sort_order: str = Query("desc", alias="sortOrder", pattern="^(asc|desc)$"),
     cursor: Optional[str] = Query(None),
     include_points: bool = Query(False, alias="includePoints"),
+    include_total: bool = Query(True, alias="includeTotal"),
     _: dict = Depends(get_current_active_user),
     telemetry_repo: TelemetryRepository = Depends(get_telemetry_repo),
 ):
@@ -50,11 +51,21 @@ def get_processed_headers(
         cursor=cursor,
         include_points=include_points,
     )
+    total_count = (
+        telemetry_repo.count_overview(
+            device_id=device_id,
+            start_time=start_time,
+            end_time=end_time,
+        )
+        if include_total
+        else len(items)
+    )
     return {
         "records": items,
         "next_cursor": next_cursor,
         "has_more": bool(next_cursor),
         "count": len(items),
+        "total_count": total_count,
     }
 
 

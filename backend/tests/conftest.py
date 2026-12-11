@@ -115,6 +115,8 @@ class FakeDynamoTable:
         ScanIndexForward: bool = True,
         Limit: Optional[int] = None,
         ExclusiveStartKey: Optional[Dict[str, Any]] = None,
+        Select: Optional[str] = None,
+        ProjectionExpression: Optional[str] = None,
     ):
         pk_field, sk_field = self.gsi_map.get(IndexName, ("PK", "SK"))
         matched = [
@@ -143,7 +145,10 @@ class FakeDynamoTable:
                 lek[pk_field] = last[pk_field]
                 lek[sk_field] = last[sk_field]
 
-        resp: Dict[str, Any] = {"Items": sliced}
+        if Select == "COUNT":
+            resp: Dict[str, Any] = {"Count": len(sliced)}
+        else:
+            resp = {"Items": sliced}
         if lek:
             resp["LastEvaluatedKey"] = lek
         return resp

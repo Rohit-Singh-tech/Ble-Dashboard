@@ -10,7 +10,7 @@ const DownloadIcon = () => (
   </svg>
 );
 
-const DataExport = ({ deviceIdsList = [], tagRegistry = {}, showNotification }) => {
+const DataExport = ({ theme = 'dark', deviceIdsList = [], tagRegistry = {}, showNotification }) => {
   const [selectedDeviceId, setSelectedDeviceId] = useState('All');
   const [startTime, setStartTime] = useState('');
   const [endTime, setEndTime] = useState('');
@@ -19,9 +19,15 @@ const DataExport = ({ deviceIdsList = [], tagRegistry = {}, showNotification }) 
   
   const [previewLoading, setPreviewLoading] = useState(false);
   const [previewCount, setPreviewCount] = useState(0);
-  const [previewHasMore, setPreviewHasMore] = useState(false);
   const [previewRecords, setPreviewRecords] = useState([]);
   const [isExporting, setIsExporting] = useState(false);
+
+  const toUtcIso = (val, endOfMinute = false) => {
+    if (!val) return undefined;
+    const normalized = endOfMinute && val.length === 16 ? `${val}:59` : val;
+    const ms = Date.parse(normalized);
+    return isNaN(ms) ? undefined : new Date(ms).toISOString();
+  };
 
   // Export Modal Progress States
   const [modalOpen, setModalOpen] = useState(false);
@@ -61,16 +67,15 @@ const DataExport = ({ deviceIdsList = [], tagRegistry = {}, showNotification }) 
         const params = {
           limit: 5,
           deviceId: selectedDeviceId !== 'All' ? selectedDeviceId : undefined,
-          startTime: startTime ? new Date(startTime).toISOString() : undefined,
-          endTime: endTime ? new Date(endTime).toISOString() : undefined,
+          startTime: toUtcIso(startTime),
+          endTime: toUtcIso(endTime, true),
           sortOrder: sortOrder
         };
 
         const res = await api.get('/api/packets/datalogger/processed', { params });
         if (isSubscribed) {
           const recs = res.data.records || [];
-          setPreviewCount(res.data.count ?? recs.length);
-          setPreviewHasMore(Boolean(res.data.has_more));
+          setPreviewCount(res.data.total_count ?? res.data.count ?? recs.length);
           setPreviewRecords(recs);
         }
       } catch (err) {
@@ -101,8 +106,8 @@ const DataExport = ({ deviceIdsList = [], tagRegistry = {}, showNotification }) 
 
       const params = {
         deviceId: selectedDeviceId !== 'All' ? selectedDeviceId : undefined,
-        startTime: startTime ? new Date(startTime).toISOString() : undefined,
-        endTime: endTime ? new Date(endTime).toISOString() : undefined,
+        startTime: toUtcIso(startTime),
+        endTime: toUtcIso(endTime, true),
         exportType: exportType,
         sortOrder: sortOrder
       };
@@ -210,7 +215,7 @@ const DataExport = ({ deviceIdsList = [], tagRegistry = {}, showNotification }) 
                   padding: '8px 10px',
                   borderRadius: '8px',
                   fontSize: '0.85rem',
-                  colorScheme: 'dark'
+                  colorScheme: theme === 'light' ? 'light' : 'dark'
                 }}
               />
             </div>
@@ -230,7 +235,7 @@ const DataExport = ({ deviceIdsList = [], tagRegistry = {}, showNotification }) 
                   padding: '8px 10px',
                   borderRadius: '8px',
                   fontSize: '0.85rem',
-                  colorScheme: 'dark'
+                  colorScheme: theme === 'light' ? 'light' : 'dark'
                 }}
               />
             </div>
@@ -374,10 +379,10 @@ const DataExport = ({ deviceIdsList = [], tagRegistry = {}, showNotification }) 
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: '15px' }}>
             <span style={{ fontSize: '0.9rem', color: 'var(--text-secondary)' }}>
-              Total Packets Found: <strong style={{ color: 'var(--accent-teal)', fontSize: '1.1rem' }}>{previewCount}{previewHasMore ? '+' : ''}</strong>
+              Total Packets Found: <strong style={{ color: 'var(--accent-teal)', fontSize: '1.1rem' }}>{previewCount.toLocaleString()}</strong>
               {exportType === 'samples' && (
                 <span style={{ marginLeft: '10px', fontSize: '0.85rem' }}>
-                  (~<strong style={{ color: '#00d2b4' }}>{previewCount * 80}{previewHasMore ? '+' : ''}</strong> XYZ points)
+                  (~<strong style={{ color: '#00d2b4' }}>{(previewCount * 80).toLocaleString()}</strong> XYZ points)
                 </span>
               )}
             </span>

@@ -171,6 +171,7 @@ def process_ingest_message(
             written = telemetry_repo.batch_write_packets(records, s3_raw_key=s3_key)
             converted_keys = _save_converted_xyz_csvs(bucket, job_id, records, s3_client=s3_client)
             app_repo.register_seen_devices([r["device_id"] for r in records])
+            app_repo.register_seen_apps([r.get("app_id", "") for r in records])
 
             final_status = "processed" if written > 0 or not errors else "failed"
             updated_meta = {**job_meta, "converted_s3_keys": converted_keys}

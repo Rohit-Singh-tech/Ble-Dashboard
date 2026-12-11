@@ -23,7 +23,6 @@ export function useSensorData({
   inspectorEndTime,
 }) {
   const [packets, setPackets] = useState([]);
-  const [statsPackets, setStatsPackets] = useState([]);
   const [loadingPackets, setLoadingPackets] = useState(true);
 
   const [overviewTotal, setOverviewTotal] = useState(0);
@@ -33,6 +32,7 @@ export function useSensorData({
   const [inspectorHasMore, setInspectorHasMore] = useState(false);
 
   const [deviceIdsList, setDeviceIdsList] = useState([]);
+  const [appIdsList, setAppIdsList] = useState([]);
 
   // Cursor stacks per view: index (page - 1) holds cursor used for that page
   const overviewCursorsRef = useRef([null]);
@@ -63,31 +63,25 @@ export function useSensorData({
         const limit = overviewLimit;
         const cursor = overviewCursorsRef.current[overviewPage - 1] || null;
 
+        const endVal = overviewEndTime && overviewEndTime.length === 16 ? `${overviewEndTime}:59` : overviewEndTime;
         const params = {
           limit,
           cursor: cursor || undefined,
           appId: selectedAppId !== 'All' ? selectedAppId : undefined,
           deviceId: overviewDeviceId !== 'All' ? overviewDeviceId : undefined,
           startTime: overviewStartTime && !isNaN(Date.parse(overviewStartTime)) ? new Date(overviewStartTime).toISOString() : undefined,
-          endTime: overviewEndTime && !isNaN(Date.parse(overviewEndTime)) ? new Date(overviewEndTime).toISOString() : undefined,
+          endTime: endVal && !isNaN(Date.parse(endVal)) ? new Date(endVal).toISOString() : undefined,
           search: overviewSearch || undefined,
           sortOrder: overviewSortOrder,
         };
 
-        const statsParams = { limit: 20, appId: selectedAppId !== 'All' ? selectedAppId : undefined };
-
-        const [response, statsResponse] = await Promise.all([
-          api.get('/api/packets', { params }),
-          api.get('/api/packets', { params: statsParams }),
-        ]);
+        const response = await api.get('/api/packets', { params });
 
         const records = response.data.records || [];
         const nextCursor = response.data.next_cursor || null;
         overviewCursorsRef.current[overviewPage] = nextCursor;
         setOverviewHasMore(Boolean(nextCursor));
-        setOverviewTotal(records.length);
-
-        const statsRecords = statsResponse.data.records || [];
+        setOverviewTotal(response.data.total_count ?? response.data.count ?? records.length);
 
         const mapPacket = (pkt) => {
           const ts = pkt.recorded_at || pkt.timestamp || pkt.uploaded_at;
@@ -112,15 +106,15 @@ export function useSensorData({
         };
 
         setPackets(records.map(mapPacket));
-        setStatsPackets(statsRecords.map(mapPacket));
       } else if (viewMode === 'datalogger') {
         const cursor = inspectorCursorsRef.current[inspectorPage - 1] || null;
+        const endVal = inspectorEndTime && inspectorEndTime.length === 16 ? `${inspectorEndTime}:59` : inspectorEndTime;
         const params = {
           limit: inspectorLimit,
           cursor: cursor || undefined,
           deviceId: inspectorDeviceId !== 'All' ? inspectorDeviceId : undefined,
           startTime: inspectorStartTime && !isNaN(Date.parse(inspectorStartTime)) ? new Date(inspectorStartTime).toISOString() : undefined,
-          endTime: inspectorEndTime && !isNaN(Date.parse(inspectorEndTime)) ? new Date(inspectorEndTime).toISOString() : undefined,
+          endTime: endVal && !isNaN(Date.parse(endVal)) ? new Date(endVal).toISOString() : undefined,
           sortOrder: inspectorSortOrder,
         };
 
@@ -129,7 +123,7 @@ export function useSensorData({
         const nextCursor = response.data.next_cursor || null;
         inspectorCursorsRef.current[inspectorPage] = nextCursor;
         setInspectorHasMore(Boolean(nextCursor));
-        setInspectorTotal(records.length);
+        setInspectorTotal(response.data.total_count ?? response.data.count ?? records.length);
 
         const dlPackets = records.map((pkt) => ({
           id: `${pkt.device_id}|${pkt.sk}`,
@@ -172,6 +166,16 @@ export function useSensorData({
     }
   }, [token]);
 
+  const fetchAppIds = useCallback(async () => {
+    if (!token) return;
+    try {
+      const response = await api.get('/api/packets/apps');
+      setAppIdsList(response.data || []);
+    } catch (error) {
+      console.error('Error fetching unique app IDs:', error);
+    }
+  }, [token]);
+
   useEffect(() => {
     if (token && (viewMode === 'overview' || viewMode === 'datalogger')) {
       fetchPackets();
@@ -183,6 +187,12 @@ export function useSensorData({
       fetchDeviceIds();
     }
   }, [token, viewMode, fetchDeviceIds]);
+
+  useEffect(() => {
+    if (token && viewMode === 'overview') {
+      fetchAppIds();
+    }
+  }, [token, viewMode, fetchAppIds]);
 
   const fetchPacketsRef = useRef(fetchPackets);
   useEffect(() => {
@@ -202,13 +212,13 @@ export function useSensorData({
 
   return {
     packets,
-    statsPackets,
     loadingPackets,
     overviewTotal,
     inspectorTotal,
     overviewHasMore,
     inspectorHasMore,
     deviceIdsList,
+    appIdsList,
     fetchPackets,
   };
 }

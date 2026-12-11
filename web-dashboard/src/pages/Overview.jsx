@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import SensorCard from '../components/SensorCard';
 
 const SENSOR_CATEGORIES = [
@@ -8,11 +8,11 @@ const SENSOR_CATEGORIES = [
 const Overview = ({
   theme = 'dark',
   packets,
-  statsPackets = [],
   loadingPackets,
   activeCategory,
   setActiveCategory,
   selectedAppId,
+  setSelectedAppId,
   setSelectedSensor,
   currentPage,
   setCurrentPage,
@@ -24,8 +24,6 @@ const Overview = ({
   setSortField,
   sortOrder,
   setSortOrder,
-  deviceIdFilter,
-  setDeviceIdFilter,
   selectedDeviceId,
   setSelectedDeviceId,
   startTime,
@@ -35,8 +33,11 @@ const Overview = ({
   deviceIdsList = [],
   tagRegistry = {}
 }) => {
-  // Quick Preset Helper (same as Data Export Center)
-  const applyPreset = (hours) => {
+  const [activePreset, setActivePreset] = useState('all');
+
+  // Quick Preset Helper (matching Data Export Center)
+  const applyPreset = (hours, presetKey) => {
+    setActivePreset(presetKey);
     if (!hours) {
       setStartTime('');
       setEndTime('');
@@ -54,18 +55,21 @@ const Overview = ({
     setEndTime(formatLocal(end));
   };
 
-  // Stats grid packets filtering using statsPackets (overall latest unfiltered by page)
-  const filteredByApp = selectedAppId === 'All'
-    ? statsPackets
-    : statsPackets.filter(p => p.appId === selectedAppId);
+  const handleResetFilters = () => {
+    setSelectedDeviceId('All');
+    if (setSelectedAppId) setSelectedAppId('All');
+    setStartTime('');
+    setEndTime('');
+    setActivePreset('all');
+  };
 
-  const latestBySensorType = Array.from(new Map(
-    filteredByApp.map(p => [p.type, p])
-  ).values());
+  const hasActiveFilters =
+    selectedDeviceId !== 'All' ||
+    (selectedAppId && selectedAppId !== 'All') ||
+    Boolean(startTime) ||
+    Boolean(endTime);
 
-  const filteredLatest = activeCategory === 'All'
-    ? latestBySensorType
-    : latestBySensorType.filter(p => p.type === activeCategory);
+  const effectivePreset = !startTime && !endTime ? 'all' : activePreset;
 
   // For the table feed, the server has already cursor-paginated and filtered
   const paginatedPackets = packets;
@@ -85,19 +89,6 @@ const Overview = ({
         ))}
       </div>
 
-      {/* Metrics Cards Grid */}
-      {/* <div className="stats-grid">
-        {filteredLatest.map(p => (
-          <SensorCard
-            key={p.id}
-            type={p.type}
-            data={p.displayData}
-            lastUpdate={p.timestamp}
-            onClick={() => setSelectedSensor(p)}
-          />
-        ))}
-      </div> */}
-
       {/* Recents Table Feed */}
       <section className="data-section">
         <div className="section-header overview-section-header">
@@ -112,15 +103,17 @@ const Overview = ({
                 <select
                   value={sortField}
                   onChange={(e) => setSortField(e.target.value)}
-                  style={{ background: 'var(--input-bg)', color: 'var(--text-main)', border: '1px solid var(--card-border)', padding: '6px 10px', borderRadius: '8px', fontSize: '0.8rem' }}
+                  className="overview-control-input"
                 >
                   <option value="timestamp">Timestamp</option>
                   <option value="type">Sensor Type</option>
                   <option value="deviceId">Device ID</option>
                 </select>
                 <button
+                  type="button"
                   onClick={() => setSortOrder(sortOrder === 'asc' ? 'desc' : 'asc')}
-                  style={{ background: 'var(--input-bg)', color: 'var(--text-main)', border: '1px solid var(--card-border)', padding: '6px 10px', borderRadius: '8px', fontSize: '0.8rem', cursor: 'pointer' }}
+                  className="overview-control-input"
+                  style={{ cursor: 'pointer', fontWeight: 600 }}
                 >
                   {sortOrder === 'asc' ? '▲ Asc' : '▼ Desc'}
                 </button>
@@ -130,7 +123,7 @@ const Overview = ({
                 <select
                   value={itemsPerPage}
                   onChange={(e) => setItemsPerPage(parseInt(e.target.value))}
-                  style={{ background: 'var(--input-bg)', color: 'var(--text-main)', border: '1px solid var(--card-border)', padding: '6px 10px', borderRadius: '8px', fontSize: '0.8rem', outline: 'none' }}
+                  className="overview-control-input"
                 >
                   {[10, 20, 25, 50, 100].map(limit => (
                     <option key={limit} value={limit}>{limit} records</option>
@@ -140,126 +133,102 @@ const Overview = ({
             </div>
           </div>
 
-          {/* Date & Time + Device Filters Area (matching Data Export) */}
-          <div className="overview-filter-bar" style={{ flexDirection: 'column', alignItems: 'stretch', gap: '12px' }}>
-            <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between' }}>
-              {/* Device ID select dropdown */}
-              <div className="filter-input-wrap" style={{ maxWidth: '300px' }}>
-                <span style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', whiteSpace: 'nowrap' }}>Device:</span>
-                <select
-                  value={selectedDeviceId}
-                  onChange={(e) => setSelectedDeviceId(e.target.value)}
-                  style={{ background: 'var(--bg-base)', color: 'var(--text-main)', border: '1px solid var(--card-border)', padding: '6px 10px', borderRadius: '8px', fontSize: '0.8rem', outline: 'none', width: '100%' }}
-                >
-                  <option value="All">All Devices</option>
-                  {deviceIdsList.map(id => {
-                    const tag = tagRegistry[id];
-                    const label = tag ? `Device #${id} (${tag.name})` : `Device #${id}`;
-                    return (
-                      <option key={id} value={id}>{label}</option>
-                    );
-                  })}
-                </select>
-              </div>
+          {/* Single-Row Modern Filter Toolbar */}
+          <div className="overview-filter-bar">
+            <div className="overview-filter-control">
+              <span className="overview-filter-label">Device</span>
+              <select
+                value={selectedDeviceId}
+                onChange={(e) => setSelectedDeviceId(e.target.value)}
+                className="overview-control-input"
+                style={{ minWidth: '130px', maxWidth: '190px' }}
+              >
+                <option value="All">All Devices</option>
+                {deviceIdsList.map(id => {
+                  const tag = tagRegistry[id];
+                  const label = tag ? `Device #${id} (${tag.name})` : `Device #${id}`;
+                  return (
+                    <option key={id} value={id}>{label}</option>
+                  );
+                })}
+              </select>
+            </div>
 
-              {/* Time Range Presets */}
-              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
-                <span style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', whiteSpace: 'nowrap' }}>Time Range:</span>
+            <div className="overview-filter-control">
+              <span className="overview-filter-label">Range</span>
+              <div className="overview-preset-group" role="group" aria-label="Time Range Presets">
                 <button
                   type="button"
-                  onClick={() => applyPreset(24)}
-                  style={{ background: 'var(--input-bg)', border: '1px solid var(--card-border)', color: 'var(--text-main)', padding: '6px 12px', borderRadius: '8px', fontSize: '0.8rem', cursor: 'pointer' }}
+                  onClick={() => applyPreset(24, '24h')}
+                  className={`overview-preset-btn ${effectivePreset === '24h' ? 'active' : ''}`}
                 >
                   Last 24h
                 </button>
                 <button
                   type="button"
-                  onClick={() => applyPreset(168)}
-                  style={{ background: 'var(--input-bg)', border: '1px solid var(--card-border)', color: 'var(--text-main)', padding: '6px 12px', borderRadius: '8px', fontSize: '0.8rem', cursor: 'pointer' }}
+                  onClick={() => applyPreset(168, '7d')}
+                  className={`overview-preset-btn ${effectivePreset === '7d' ? 'active' : ''}`}
                 >
                   Last 7 Days
                 </button>
                 <button
                   type="button"
-                  onClick={() => applyPreset(720)}
-                  style={{ background: 'var(--input-bg)', border: '1px solid var(--card-border)', color: 'var(--text-main)', padding: '6px 12px', borderRadius: '8px', fontSize: '0.8rem', cursor: 'pointer' }}
+                  onClick={() => applyPreset(720, '30d')}
+                  className={`overview-preset-btn ${effectivePreset === '30d' ? 'active' : ''}`}
                 >
                   Last 30 Days
                 </button>
                 <button
                   type="button"
-                  onClick={() => applyPreset(null)}
-                  style={{ background: 'rgba(255, 107, 107, 0.1)', border: '1px solid rgba(255, 107, 107, 0.2)', color: '#FF6B6B', padding: '6px 12px', borderRadius: '8px', fontSize: '0.8rem', cursor: 'pointer', fontWeight: 600 }}
+                  onClick={() => applyPreset(null, 'all')}
+                  className={`overview-preset-btn ${effectivePreset === 'all' ? 'active' : ''}`}
                 >
                   All Time
                 </button>
               </div>
-
-              <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', marginLeft: 'auto' }}>
-                Found: <strong>{totalRecords}</strong>
-              </div>
             </div>
 
-            {/* Start / End Datetime Pickers */}
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '12px', alignItems: 'end' }}>
-              <div>
-                <label style={{ display: 'block', fontSize: '0.78rem', color: 'var(--text-secondary)', marginBottom: '4px' }}>
-                  Start Time:
-                </label>
-                <input
-                  type="datetime-local"
-                  value={startTime}
-                  onChange={(e) => setStartTime(e.target.value)}
-                  style={{
-                    width: '100%',
-                    background: 'var(--bg-base)',
-                    color: 'var(--text-main)',
-                    border: '1px solid var(--card-border)',
-                    padding: '7px 10px',
-                    borderRadius: '8px',
-                    fontSize: '0.82rem',
-                    outline: 'none',
-                    colorScheme: theme === 'light' ? 'light' : 'dark'
-                  }}
-                />
-              </div>
-              <div>
-                <label style={{ display: 'block', fontSize: '0.78rem', color: 'var(--text-secondary)', marginBottom: '4px' }}>
-                  End Time:
-                </label>
-                <input
-                  type="datetime-local"
-                  value={endTime}
-                  onChange={(e) => setEndTime(e.target.value)}
-                  style={{
-                    width: '100%',
-                    background: 'var(--bg-base)',
-                    color: 'var(--text-main)',
-                    border: '1px solid var(--card-border)',
-                    padding: '7px 10px',
-                    borderRadius: '8px',
-                    fontSize: '0.82rem',
-                    outline: 'none',
-                    colorScheme: theme === 'light' ? 'light' : 'dark'
-                  }}
-                />
-              </div>
+            <div className="overview-filter-control">
+              <span className="overview-filter-label">Start</span>
+              <input
+                type="datetime-local"
+                value={startTime}
+                onChange={(e) => {
+                  setActivePreset('custom');
+                  setStartTime(e.target.value);
+                }}
+                className="overview-control-input"
+                style={{ colorScheme: theme === 'light' ? 'light' : 'dark', width: '176px' }}
+              />
+            </div>
 
-              {(selectedDeviceId !== 'All' || startTime || endTime) && (
-                <div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSelectedDeviceId('All');
-                      setStartTime('');
-                      setEndTime('');
-                    }}
-                    style={{ background: 'rgba(255, 60, 60, 0.1)', color: '#FF6B6B', border: '1px solid rgba(255, 60, 60, 0.2)', padding: '8px 14px', borderRadius: '8px', fontSize: '0.8rem', cursor: 'pointer', fontWeight: 600 }}
-                  >
-                    Reset Filters
-                  </button>
-                </div>
-              )}
+            <div className="overview-filter-control">
+              <span className="overview-filter-label">End</span>
+              <input
+                type="datetime-local"
+                value={endTime}
+                onChange={(e) => {
+                  setActivePreset('custom');
+                  setEndTime(e.target.value);
+                }}
+                className="overview-control-input"
+                style={{ colorScheme: theme === 'light' ? 'light' : 'dark', width: '176px' }}
+              />
+            </div>
+
+            {hasActiveFilters && (
+              <button
+                type="button"
+                onClick={handleResetFilters}
+                className="overview-reset-btn"
+              >
+                Reset
+              </button>
+            )}
+
+            <div className="overview-found-badge" title="Total matching packets in database">
+              <span>Found:</span>
+              <strong>{(totalRecords ?? 0).toLocaleString()}</strong>
             </div>
           </div>
         </div>

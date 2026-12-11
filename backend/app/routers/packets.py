@@ -94,12 +94,38 @@ def ingest_packets(
         )
 
 
+def _ensure_sources_backfilled(
+    app_repo: AppRepository,
+    telemetry_repo: TelemetryRepository,
+) -> None:
+    if app_repo.is_sources_backfilled():
+        return
+    apps, devs = telemetry_repo.discover_sources()
+    if apps:
+        app_repo.register_seen_apps(apps)
+    if devs:
+        app_repo.register_seen_devices(devs)
+    app_repo.mark_sources_backfilled()
+
+
 @router.get("/devices", response_model=List[str])
 def list_devices(
     _: dict = Depends(get_current_active_user),
     app_repo: AppRepository = Depends(get_app_repo),
+    telemetry_repo: TelemetryRepository = Depends(get_telemetry_repo),
 ):
+    _ensure_sources_backfilled(app_repo, telemetry_repo)
     return app_repo.list_device_ids()
+
+
+@router.get("/apps", response_model=List[str])
+def list_apps(
+    _: dict = Depends(get_current_active_user),
+    app_repo: AppRepository = Depends(get_app_repo),
+    telemetry_repo: TelemetryRepository = Depends(get_telemetry_repo),
+):
+    _ensure_sources_backfilled(app_repo, telemetry_repo)
+    return app_repo.list_app_ids()
 
 
 @router.get("")
@@ -112,6 +138,7 @@ def query_packets(
     limit: int = Query(20, ge=1, le=200),
     sort_order: str = Query("desc", alias="sortOrder", pattern="^(asc|desc)$"),
     cursor: Optional[str] = Query(None),
+    include_total: bool = Query(True, alias="includeTotal"),
     _: dict = Depends(get_current_active_user),
     telemetry_repo: TelemetryRepository = Depends(get_telemetry_repo),
 ):
@@ -127,19 +154,25 @@ def query_packets(
         sort_order=sort_order,
         cursor=cursor,
         include_points=False,
+        app_id=app_id,
+        search=search,
     )
-    if app_id and app_id != "All":
-        items = [it for it in items if it.get("app_id") == app_id]
-    if search:
-        q = search.lower()
-        items = [
-            it for it in items
-            if q in str(it.get("device_id", "")).lower() or q in str(it.get("app_id", "")).lower()
-        ]
+    total_count = (
+        telemetry_repo.count_overview(
+            device_id=device_id,
+            start_time=start_time,
+            end_time=end_time,
+            app_id=app_id,
+            search=search,
+        )
+        if include_total
+        else len(items)
+    )
 
     return {
         "records": items,
         "next_cursor": next_cursor,
         "has_more": bool(next_cursor),
         "count": len(items),
+        "total_count": total_count,
     }

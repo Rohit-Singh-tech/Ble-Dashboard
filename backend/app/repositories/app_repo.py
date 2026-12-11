@@ -191,6 +191,40 @@ class AppRepository:
         ids.update(item["device_id"] for item in tags if "device_id" in item)
         return sorted(ids, key=lambda x: (0, int(x)) if x.isdigit() else (1, x))
 
+    def register_seen_apps(self, app_ids: List[str]) -> None:
+        now = _now_iso()
+        unique_ids = {str(a) for a in app_ids if a and str(a) != "Unknown"}
+        if not unique_ids:
+            return
+        with self.table.batch_writer(overwrite_by_pkeys=["PK", "SK"]) as batch:
+            for app_id in unique_ids:
+                batch.put_item(
+                    Item={
+                        "PK": "APPS",
+                        "SK": f"APP#{app_id}",
+                        "app_id": app_id,
+                        "last_seen_at": now,
+                    }
+                )
+
+    def list_app_ids(self) -> List[str]:
+        seen = self.table.query(KeyConditionExpression=Key("PK").eq("APPS")).get("Items", [])
+        ids = {item["app_id"] for item in seen if item.get("app_id")}
+        return sorted(ids)
+
+    def is_sources_backfilled(self) -> bool:
+        res = self.table.get_item(Key={"PK": "APPS", "SK": "META#BACKFILLED"})
+        return bool(res.get("Item"))
+
+    def mark_sources_backfilled(self) -> None:
+        self.table.put_item(
+            Item={
+                "PK": "APPS",
+                "SK": "META#BACKFILLED",
+                "updated_at": _now_iso(),
+            }
+        )
+
     # ------------------------------------------------------------------
     # Ingest & Export Job Tracking (with DynamoDB TTL auto-cleanup)
     # ------------------------------------------------------------------
