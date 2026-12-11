@@ -3,6 +3,7 @@ import pytest
 from app.utils.binary_codec import (
     decode_246_chunk,
     decode_payload_packets,
+    encode_246_hex,
     pack_points_binary,
     unpack_points_binary,
 )
@@ -42,6 +43,14 @@ def test_decode_246_chunk_and_240b_roundtrip():
     assert len(unpacked) == 80
     assert unpacked[0] == {"point_index": 0, "x": 60, "y": -12, "z": -128}
     assert unpacked[79] == {"point_index": 79, "x": 60, "y": -12, "z": -128}
+
+    reconstructed = encode_246_hex(
+        decoded["device_id"],
+        decoded["packet_id_num"],
+        decoded["total_packets"],
+        decoded["points_bin"],
+    )
+    assert reconstructed == hex_str
 
 
 def test_decode_246_chunk_accepts_hardware_0x01_tail():

@@ -473,7 +473,7 @@ const DataExport = ({ theme = 'dark', deviceIdsList = [], appIdsList = [], tagRe
                       <td>#{pkt.packet_id_num}</td>
                       <td>{pkt.total_packets}</td>
                       <td style={{ fontFamily: 'monospace', color: 'var(--text-secondary)', maxWidth: '280px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                        {pkt.s3_raw_key || pkt.raw_data || '240B Binary'}
+                        {pkt.raw_data || pkt.s3_raw_key || '240B Binary'}
                       </td>
                     </tr>
                   );

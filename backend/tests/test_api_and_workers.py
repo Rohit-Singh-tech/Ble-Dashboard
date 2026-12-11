@@ -303,4 +303,28 @@ def test_apps_listing_app_filter_and_total_counts(aws_fakes):
     csv_text = aws_fakes["s3"].objects[("blesense-data-test", exp_job["s3_key"])]["Body"].decode("utf-8")
     csv_lines = csv_text.strip().splitlines()
     assert len(csv_lines) == 3  # 1 header + 2 app-alpha packets
+    assert csv_lines[0].endswith(",Raw_Data")
+    assert "S3_Raw_Key" not in csv_lines[0]
     assert all(line.startswith("app-alpha,") for line in csv_lines[1:])
+    assert csv_lines[1].endswith(f",{p2}")
+    assert csv_lines[2].endswith(f",{p1}")
+
+    # Verify fallback to binary reconstruction when S3 raw object is unavailable
+    aws_fakes["s3"].objects.clear()
+    exp_res_fb = client.post(
+        "/api/packets/datalogger/export",
+        json={
+            "device_id": "18",
+            "mode": "headers",
+        },
+        headers=jwt_headers,
+    )
+    assert exp_res_fb.status_code == 202
+    fb_job_id = exp_res_fb.json()["job_id"]
+    fb_sqs_body = aws_fakes["sqs"].messages[-1]["MessageBody"]
+    assert export_handler({"Records": [{"messageId": "m-fb", "body": fb_sqs_body}]}) == {"batchItemFailures": []}
+    fb_job = client.get(f"/api/jobs/EXPORT/{fb_job_id}", headers=jwt_headers).json()
+    fb_csv = aws_fakes["s3"].objects[("blesense-data-test", fb_job["s3_key"])]["Body"].decode("utf-8")
+    fb_lines = fb_csv.strip().splitlines()
+    assert len(fb_lines) == 2
+    assert fb_lines[1].endswith(f",{p3}")

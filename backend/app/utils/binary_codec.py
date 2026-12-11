@@ -87,6 +87,36 @@ def pack_points_binary(points: List[Dict[str, Any]]) -> bytes:
     return bytes(buf)
 
 
+def encode_246_hex(
+    device_id: Any,
+    packet_id_num: int,
+    total_packets: int,
+    points_bin: Union[bytes, bytearray, memoryview],
+    tail_byte: int = 0xFE,
+) -> str:
+    """Reconstruct a 246-byte space-separated uppercase hex packet from stored telemetry fields."""
+    raw_points = bytes(points_bin)
+    if len(raw_points) < POINTS_BINARY_LENGTH:
+        raw_points = raw_points + b"\xff" * (POINTS_BINARY_LENGTH - len(raw_points))
+    else:
+        raw_points = raw_points[:POINTS_BINARY_LENGTH]
+
+    pkt_num = int(packet_id_num or 0) & 0xFFFF
+    tot_pkts = int(total_packets or 0) & 0xFFFF
+    dev_str = str(device_id or "0")
+    dev_byte = (int(dev_str) & 0xFF) if dev_str.isdigit() else 0
+
+    buf = bytearray(PACKET_BYTE_LENGTH)
+    buf[0] = pkt_num & 0xFF
+    buf[1] = (pkt_num >> 8) & 0xFF
+    buf[2] = dev_byte
+    buf[3:243] = raw_points
+    buf[243] = tot_pkts & 0xFF
+    buf[244] = (tot_pkts >> 8) & 0xFF
+    buf[245] = tail_byte & 0xFF
+    return " ".join(f"{b:02X}" for b in buf)
+
+
 def unpack_points_binary(points_bin: Union[bytes, bytearray, memoryview]) -> List[Dict[str, int]]:
     """Unpack 240-byte binary buffer into [{point_index, x, y, z}, ...]."""
     raw = bytes(points_bin)

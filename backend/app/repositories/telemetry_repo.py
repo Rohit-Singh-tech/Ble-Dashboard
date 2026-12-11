@@ -8,7 +8,7 @@ from boto3.dynamodb.conditions import Attr, Key
 from boto3.dynamodb.types import Binary
 from app.config import settings
 from app.db.aws_clients import get_telemetry_table
-from app.utils.binary_codec import parse_utc_timestamp, unpack_points_binary
+from app.utils.binary_codec import encode_246_hex, parse_utc_timestamp, unpack_points_binary
 
 
 def _encode_cursor(obj: Optional[Dict[str, Any]]) -> Optional[str]:
@@ -79,18 +79,22 @@ def _matches_item(item: Dict[str, Any], app_id: Optional[str], search: Optional[
 
 def _format_header(item: Dict[str, Any], include_points: bool = False) -> Dict[str, Any]:
     points_raw = _extract_bytes(item.get("points_bin", b""))
+    dev_id = item.get("device_id", "Unknown")
+    pkt_num = int(item.get("packet_id_num", 0))
+    tot_pkts = int(item.get("total_packets", 0))
     out = {
         "pk": item["PK"],
         "sk": item["SK"],
         "app_id": item.get("app_id", "Unknown"),
-        "device_id": item.get("device_id", "Unknown"),
-        "packet_id_num": int(item.get("packet_id_num", 0)),
-        "total_packets": int(item.get("total_packets", 0)),
+        "device_id": dev_id,
+        "packet_id_num": pkt_num,
+        "total_packets": tot_pkts,
         "recorded_at": item.get("recorded_at", ""),
         "uploaded_at": item.get("uploaded_at", ""),
         "points_count": int(item.get("points_count", len(points_raw) // 3)),
         "ts_source": item.get("ts_source"),
         "s3_raw_key": item.get("s3_raw_key"),
+        "raw_data": encode_246_hex(dev_id, pkt_num, tot_pkts, points_raw) if points_raw else "",
     }
     if include_points:
         out["points"] = unpack_points_binary(points_raw)
@@ -437,6 +441,7 @@ class TelemetryRepository:
         end_time: Optional[str] = None,
         sort_order: str = "desc",
         app_id: Optional[str] = None,
+        include_points: bool = True,
     ):
         """Generator yielding all matching headers (with points_bin) for CSV export."""
         cursor = None
@@ -448,7 +453,7 @@ class TelemetryRepository:
                 limit=200,
                 sort_order=sort_order,
                 cursor=cursor,
-                include_points=True,
+                include_points=include_points,
                 max_day_lookback=90,
                 app_id=app_id,
             )
