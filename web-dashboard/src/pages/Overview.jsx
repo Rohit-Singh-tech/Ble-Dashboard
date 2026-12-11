@@ -1,7 +1,5 @@
-import React, { useState } from 'react';
+import React from 'react';
 import SensorCard from '../components/SensorCard';
-import { downloadCsvExport } from '../api';
-import ExportProgressModal from '../components/ExportProgressModal';
 
 const SENSOR_CATEGORIES = [
   'All', 'DataLogger'
@@ -37,31 +35,23 @@ const Overview = ({
   deviceIdsList = [],
   tagRegistry = {}
 }) => {
-  // Progress Modal States
-  const [modalOpen, setModalOpen] = useState(false);
-  const [modalDone, setModalDone] = useState(false);
-  const [modalError, setModalError] = useState(null);
-
-  const handleOverviewExport = async () => {
-    try {
-      setModalError(null);
-      setModalDone(false);
-      setModalOpen(true);
-
-      await downloadCsvExport({
-        appId: selectedAppId !== 'All' ? selectedAppId : undefined,
-        deviceId: selectedDeviceId !== 'All' ? selectedDeviceId : undefined,
-        type: activeCategory !== 'All' ? activeCategory : undefined,
-        startTime: startTime ? new Date(startTime).toISOString() : undefined,
-        endTime: endTime ? new Date(endTime).toISOString() : undefined,
-        exportType: 'sensor_packets',
-        sortOrder: sortOrder
-      });
-      setModalDone(true);
-    } catch (err) {
-      console.error("Overview export error:", err);
-      setModalError("Export download failed.");
+  // Quick Preset Helper (same as Data Export Center)
+  const applyPreset = (hours) => {
+    if (!hours) {
+      setStartTime('');
+      setEndTime('');
+      return;
     }
+    const end = new Date();
+    const start = new Date(end.getTime() - hours * 60 * 60 * 1000);
+
+    const formatLocal = (d) => {
+      const pad = (n) => (n < 10 ? '0' + n : n);
+      return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    };
+
+    setStartTime(formatLocal(start));
+    setEndTime(formatLocal(end));
   };
 
   // Stats grid packets filtering using statsPackets (overall latest unfiltered by page)
@@ -95,167 +85,202 @@ const Overview = ({
         ))}
       </div>
 
-      {loadingPackets ? (
-        <div className="telemetry-loading">
-          <div className="loader"></div>
-          <p>Synchronizing sensor registry...</p>
-        </div>
-      ) : packets.length === 0 ? (
-        <div className="empty-state">
-          <div className="empty-icon">
-            <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M5 12.55a11 11 0 0 1 14.08 0M1.42 9a16 16 0 0 1 21.16 0M8.58 16.14a5 5 0 0 1 6.84 0M12 20h.01" />
-            </svg>
-          </div>
-          <h3>No Telemetry Packets Detected</h3>
-          <p>Initiate BLE data transmission from the sensor nodes to begin telemetry logging.</p>
-        </div>
-      ) : (
-        <>
-          {/* Metrics Cards Grid */}
-          {/* <div className="stats-grid">
-            {filteredLatest.map(p => (
-              <SensorCard
-                key={p.id}
-                type={p.type}
-                data={p.displayData}
-                lastUpdate={p.timestamp}
-                onClick={() => setSelectedSensor(p)}
-              />
-            ))}
-          </div> */}
+      {/* Metrics Cards Grid */}
+      {/* <div className="stats-grid">
+        {filteredLatest.map(p => (
+          <SensorCard
+            key={p.id}
+            type={p.type}
+            data={p.displayData}
+            lastUpdate={p.timestamp}
+            onClick={() => setSelectedSensor(p)}
+          />
+        ))}
+      </div> */}
 
-          {/* Recents Table Feed */}
-          <section className="data-section">
-            <div className="section-header overview-section-header">
-              <div className="overview-header-row">
-                <div>
-                  <h3 style={{ margin: 0 }}>Telemetry Feed</h3>
-                  <span className="helper-text">Live logs</span>
-                </div>
-                <div className="overview-controls-group">
-                  <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-                    <span style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>Sort:</span>
-                    <select
-                      value={sortField}
-                      onChange={(e) => setSortField(e.target.value)}
-                      style={{ background: 'var(--input-bg)', color: 'var(--text-main)', border: '1px solid var(--card-border)', padding: '6px 10px', borderRadius: '8px', fontSize: '0.8rem' }}
-                    >
-                      <option value="timestamp">Timestamp</option>
-                      <option value="type">Sensor Type</option>
-                      <option value="deviceId">Device ID</option>
-                    </select>
-                    <button
-                      onClick={() => setSortOrder(sortOrder === 'asc' ? 'desc' : 'asc')}
-                      style={{ background: 'var(--input-bg)', color: 'var(--text-main)', border: '1px solid var(--card-border)', padding: '6px 10px', borderRadius: '8px', fontSize: '0.8rem', cursor: 'pointer' }}
-                    >
-                      {sortOrder === 'asc' ? '▲ Asc' : '▼ Desc'}
-                    </button>
-                  </div>
-                  <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-                    <span style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>Page:</span>
-                    <select
-                      value={itemsPerPage}
-                      onChange={(e) => setItemsPerPage(parseInt(e.target.value))}
-                      style={{ background: 'var(--input-bg)', color: 'var(--text-main)', border: '1px solid var(--card-border)', padding: '6px 10px', borderRadius: '8px', fontSize: '0.8rem', outline: 'none' }}
-                    >
-                      {[10, 20, 25, 50, 100].map(limit => (
-                        <option key={limit} value={limit}>{limit} records</option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
+      {/* Recents Table Feed */}
+      <section className="data-section">
+        <div className="section-header overview-section-header">
+          <div className="overview-header-row">
+            <div>
+              <h3 style={{ margin: 0 }}>Telemetry Feed</h3>
+              <span className="helper-text">Live logs</span>
+            </div>
+            <div className="overview-controls-group">
+              <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                <span style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>Sort:</span>
+                <select
+                  value={sortField}
+                  onChange={(e) => setSortField(e.target.value)}
+                  style={{ background: 'var(--input-bg)', color: 'var(--text-main)', border: '1px solid var(--card-border)', padding: '6px 10px', borderRadius: '8px', fontSize: '0.8rem' }}
+                >
+                  <option value="timestamp">Timestamp</option>
+                  <option value="type">Sensor Type</option>
+                  <option value="deviceId">Device ID</option>
+                </select>
+                <button
+                  onClick={() => setSortOrder(sortOrder === 'asc' ? 'desc' : 'asc')}
+                  style={{ background: 'var(--input-bg)', color: 'var(--text-main)', border: '1px solid var(--card-border)', padding: '6px 10px', borderRadius: '8px', fontSize: '0.8rem', cursor: 'pointer' }}
+                >
+                  {sortOrder === 'asc' ? '▲ Asc' : '▼ Desc'}
+                </button>
+              </div>
+              <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                <span style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>Page:</span>
+                <select
+                  value={itemsPerPage}
+                  onChange={(e) => setItemsPerPage(parseInt(e.target.value))}
+                  style={{ background: 'var(--input-bg)', color: 'var(--text-main)', border: '1px solid var(--card-border)', padding: '6px 10px', borderRadius: '8px', fontSize: '0.8rem', outline: 'none' }}
+                >
+                  {[10, 20, 25, 50, 100].map(limit => (
+                    <option key={limit} value={limit}>{limit} records</option>
+                  ))}
+                </select>
+              </div>
+            </div>
+          </div>
+
+          {/* Date & Time + Device Filters Area (matching Data Export) */}
+          <div className="overview-filter-bar" style={{ flexDirection: 'column', alignItems: 'stretch', gap: '12px' }}>
+            <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between' }}>
+              {/* Device ID select dropdown */}
+              <div className="filter-input-wrap" style={{ maxWidth: '300px' }}>
+                <span style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', whiteSpace: 'nowrap' }}>Device:</span>
+                <select
+                  value={selectedDeviceId}
+                  onChange={(e) => setSelectedDeviceId(e.target.value)}
+                  style={{ background: 'var(--bg-base)', color: 'var(--text-main)', border: '1px solid var(--card-border)', padding: '6px 10px', borderRadius: '8px', fontSize: '0.8rem', outline: 'none', width: '100%' }}
+                >
+                  <option value="All">All Devices</option>
+                  {deviceIdsList.map(id => {
+                    const tag = tagRegistry[id];
+                    const label = tag ? `Device #${id} (${tag.name})` : `Device #${id}`;
+                    return (
+                      <option key={id} value={id}>{label}</option>
+                    );
+                  })}
+                </select>
               </div>
 
-              {/* Filters Area */}
-              <div className="overview-filter-bar">
-                {/* Device ID select dropdown */}
-                <div className="filter-input-wrap">
-                  <span style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', whiteSpace: 'nowrap' }}>Device:</span>
-                  <select
-                    value={selectedDeviceId}
-                    onChange={(e) => setSelectedDeviceId(e.target.value)}
-                    style={{ background: 'var(--bg-base)', color: 'var(--text-main)', border: '1px solid var(--card-border)', padding: '6px 10px', borderRadius: '8px', fontSize: '0.8rem', outline: 'none', width: '100%' }}
-                  >
-                    <option value="All">All Devices</option>
-                    {deviceIdsList.map(id => {
-                      const tag = tagRegistry[id];
-                      const label = tag ? `Device #${id} (${tag.name})` : `Device #${id}`;
-                      return (
-                        <option key={id} value={id}>{label}</option>
-                      );
-                    })}
-                  </select>
-                </div>
+              {/* Time Range Presets */}
+              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
+                <span style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', whiteSpace: 'nowrap' }}>Time Range:</span>
+                <button
+                  type="button"
+                  onClick={() => applyPreset(24)}
+                  style={{ background: 'var(--input-bg)', border: '1px solid var(--card-border)', color: 'var(--text-main)', padding: '6px 12px', borderRadius: '8px', fontSize: '0.8rem', cursor: 'pointer' }}
+                >
+                  Last 24h
+                </button>
+                <button
+                  type="button"
+                  onClick={() => applyPreset(168)}
+                  style={{ background: 'var(--input-bg)', border: '1px solid var(--card-border)', color: 'var(--text-main)', padding: '6px 12px', borderRadius: '8px', fontSize: '0.8rem', cursor: 'pointer' }}
+                >
+                  Last 7 Days
+                </button>
+                <button
+                  type="button"
+                  onClick={() => applyPreset(720)}
+                  style={{ background: 'var(--input-bg)', border: '1px solid var(--card-border)', color: 'var(--text-main)', padding: '6px 12px', borderRadius: '8px', fontSize: '0.8rem', cursor: 'pointer' }}
+                >
+                  Last 30 Days
+                </button>
+                <button
+                  type="button"
+                  onClick={() => applyPreset(null)}
+                  style={{ background: 'rgba(255, 107, 107, 0.1)', border: '1px solid rgba(255, 107, 107, 0.2)', color: '#FF6B6B', padding: '6px 12px', borderRadius: '8px', fontSize: '0.8rem', cursor: 'pointer', fontWeight: 600 }}
+                >
+                  All Time
+                </button>
+              </div>
 
-                {/* Datetime start range picker */}
-                <div className="filter-input-wrap">
-                  <span style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', whiteSpace: 'nowrap' }}>Start:</span>
-                  <input
-                    type="datetime-local"
-                    value={startTime}
-                    onChange={(e) => setStartTime(e.target.value)}
-                    style={{ background: 'var(--bg-base)', color: 'var(--text-main)', border: '1px solid var(--card-border)', padding: '6px 10px', borderRadius: '8px', fontSize: '0.8rem', outline: 'none', colorScheme: theme === 'light' ? 'light' : 'dark', width: '100%' }}
-                  />
-                </div>
+              <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', marginLeft: 'auto' }}>
+                Found: <strong>{totalRecords}</strong>
+              </div>
+            </div>
 
-                {/* Datetime end range picker */}
-                <div className="filter-input-wrap">
-                  <span style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', whiteSpace: 'nowrap' }}>End:</span>
-                  <input
-                    type="datetime-local"
-                    value={endTime}
-                    onChange={(e) => setEndTime(e.target.value)}
-                    style={{ background: 'var(--bg-base)', color: 'var(--text-main)', border: '1px solid var(--card-border)', padding: '6px 10px', borderRadius: '8px', fontSize: '0.8rem', outline: 'none', colorScheme: theme === 'light' ? 'light' : 'dark', width: '100%' }}
-                  />
-                </div>
+            {/* Start / End Datetime Pickers */}
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '12px', alignItems: 'end' }}>
+              <div>
+                <label style={{ display: 'block', fontSize: '0.78rem', color: 'var(--text-secondary)', marginBottom: '4px' }}>
+                  Start Time:
+                </label>
+                <input
+                  type="datetime-local"
+                  value={startTime}
+                  onChange={(e) => setStartTime(e.target.value)}
+                  style={{
+                    width: '100%',
+                    background: 'var(--bg-base)',
+                    color: 'var(--text-main)',
+                    border: '1px solid var(--card-border)',
+                    padding: '7px 10px',
+                    borderRadius: '8px',
+                    fontSize: '0.82rem',
+                    outline: 'none',
+                    colorScheme: theme === 'light' ? 'light' : 'dark'
+                  }}
+                />
+              </div>
+              <div>
+                <label style={{ display: 'block', fontSize: '0.78rem', color: 'var(--text-secondary)', marginBottom: '4px' }}>
+                  End Time:
+                </label>
+                <input
+                  type="datetime-local"
+                  value={endTime}
+                  onChange={(e) => setEndTime(e.target.value)}
+                  style={{
+                    width: '100%',
+                    background: 'var(--bg-base)',
+                    color: 'var(--text-main)',
+                    border: '1px solid var(--card-border)',
+                    padding: '7px 10px',
+                    borderRadius: '8px',
+                    fontSize: '0.82rem',
+                    outline: 'none',
+                    colorScheme: theme === 'light' ? 'light' : 'dark'
+                  }}
+                />
+              </div>
 
-                {/* Reset button if any filter is active */}
-                {(selectedDeviceId !== 'All' || startTime || endTime) && (
+              {(selectedDeviceId !== 'All' || startTime || endTime) && (
+                <div>
                   <button
+                    type="button"
                     onClick={() => {
                       setSelectedDeviceId('All');
                       setStartTime('');
                       setEndTime('');
                     }}
-                    style={{ background: 'rgba(255, 60, 60, 0.1)', color: '#FF6B6B', border: '1px solid rgba(255, 60, 60, 0.2)', padding: '6px 12px', borderRadius: '8px', fontSize: '0.8rem', cursor: 'pointer', fontWeight: 600 }}
+                    style={{ background: 'rgba(255, 60, 60, 0.1)', color: '#FF6B6B', border: '1px solid rgba(255, 60, 60, 0.2)', padding: '8px 14px', borderRadius: '8px', fontSize: '0.8rem', cursor: 'pointer', fontWeight: 600 }}
                   >
                     Reset Filters
                   </button>
-                )}
-
-                {/* Quick Export CSV Button */}
-                <button
-                  onClick={handleOverviewExport}
-                  style={{
-                    background: 'linear-gradient(135deg, rgba(0, 210, 180, 0.2) 0%, rgba(0, 168, 150, 0.2) 100%)',
-                    color: 'var(--accent-teal)',
-                    border: '1px solid var(--accent-teal)',
-                    padding: '6px 12px',
-                    borderRadius: '8px',
-                    fontSize: '0.8rem',
-                    cursor: 'pointer',
-                    fontWeight: 600,
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '6px'
-                  }}
-                  title="Quick export packet logs with current filters to CSV"
-                >
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-                    <polyline points="7 10 12 15 17 10" />
-                    <line x1="12" y1="15" x2="12" y2="3" />
-                  </svg>
-                  Export CSV
-                </button>
-
-                <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', marginLeft: 'auto' }}>
-                  Found: <strong>{totalRecords}</strong>
                 </div>
-              </div>
+              )}
             </div>
+          </div>
+        </div>
 
+        {loadingPackets ? (
+          <div className="telemetry-loading">
+            <div className="loader"></div>
+            <p>Synchronizing sensor registry...</p>
+          </div>
+        ) : packets.length === 0 ? (
+          <div className="empty-state">
+            <div className="empty-icon">
+              <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M5 12.55a11 11 0 0 1 14.08 0M1.42 9a16 16 0 0 1 21.16 0M8.58 16.14a5 5 0 0 1 6.84 0M12 20h.01" />
+              </svg>
+            </div>
+            <h3>No Telemetry Packets Detected</h3>
+            <p>Initiate BLE data transmission from the sensor nodes or adjust your date/device filters.</p>
+          </div>
+        ) : (
+          <>
             <div className="table-container">
               <table className="custom-table">
                 <thead>
@@ -329,19 +354,9 @@ const Overview = ({
                 </button>
               </div>
             </div>
-          </section>
-        </>
-      )}
-
-      {/* Export Progress Animation Modal */}
-      <ExportProgressModal
-        isOpen={modalOpen}
-        totalCount={totalRecords}
-        exportType="packets"
-        isDone={modalDone}
-        error={modalError}
-        onClose={() => setModalOpen(false)}
-      />
+          </>
+        )}
+      </section>
     </>
   );
 };

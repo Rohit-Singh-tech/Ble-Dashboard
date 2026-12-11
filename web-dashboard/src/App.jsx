@@ -48,7 +48,7 @@ function App() {
   // Telemetry & Modal Selection State
   const [selectedSensor, setSelectedSensor] = useState(null);
   const [activeCategory, setActiveCategory] = useState('All');
-  const [selectedAppId, setSelectedAppId] = useState('All');
+  const selectedAppId = 'All';
   const [selectedDlPacket, setSelectedDlPacket] = useState(null);
 
   // Overview Tab Pagination & Filter State
@@ -314,7 +314,22 @@ function App() {
   }
 
   // RENDER AUTHENTICATED DASHBOARD
-  const uniqueAppIds = ['All', ...new Set([...packets, ...statsPackets].map(p => p.appId).filter(id => id && id !== 'Unknown'))];
+  const availableDeviceIds = Array.from(new Set([
+    ...deviceIdsList,
+    ...[...packets, ...statsPackets]
+      .map(p => p.device_id || p.displayData?.deviceId)
+      .filter(id => id && id !== 'Unknown'),
+  ])).sort((a, b) => {
+    const numA = /^\d+$/.test(String(a));
+    const numB = /^\d+$/.test(String(b));
+    if (numA && numB) return Number(a) - Number(b);
+    if (numA) return -1;
+    if (numB) return 1;
+    return String(a).localeCompare(String(b));
+  });
+
+  const headerSelectedDeviceId = viewMode === 'datalogger' ? inspectorDeviceId : overviewDeviceId;
+  const headerSetSelectedDeviceId = viewMode === 'datalogger' ? setInspectorDeviceId : setOverviewDeviceId;
 
   return (
     <div className={`dashboard-wrapper ${sidebarCollapsed ? 'sidebar-collapsed' : ''} ${theme === 'light' ? 'light-theme' : ''}`}>
@@ -340,9 +355,10 @@ function App() {
             packets={packets}
             theme={theme}
             setTheme={setTheme}
-            selectedAppId={selectedAppId}
-            setSelectedAppId={setSelectedAppId}
-            uniqueAppIds={uniqueAppIds}
+            selectedDeviceId={headerSelectedDeviceId}
+            setSelectedDeviceId={headerSetSelectedDeviceId}
+            deviceIdsList={availableDeviceIds}
+            tagRegistry={tagRegistry}
             totalRecords={overviewTotal}
             inspectorTotal={inspectorTotal}
             onToggleMobile={() => setMobileMenuOpen(prev => !prev)}
@@ -377,7 +393,7 @@ function App() {
               setStartTime={setOverviewStartTime}
               endTime={overviewEndTime}
               setEndTime={setOverviewEndTime}
-              deviceIdsList={deviceIdsList}
+              deviceIdsList={availableDeviceIds}
               tagRegistry={tagRegistry}
             />
           )}
@@ -405,14 +421,14 @@ function App() {
               setStartTime={setInspectorStartTime}
               endTime={inspectorEndTime}
               setEndTime={setInspectorEndTime}
-              deviceIdsList={deviceIdsList}
+              deviceIdsList={availableDeviceIds}
               tagRegistry={tagRegistry}
             />
           )}
 
           {viewMode === 'export' && (
             <DataExport 
-              deviceIdsList={deviceIdsList}
+              deviceIdsList={availableDeviceIds}
               tagRegistry={tagRegistry}
               showNotification={showNotification}
             />

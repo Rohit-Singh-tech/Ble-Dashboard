@@ -29,9 +29,10 @@ const Header = ({
   packets,
   theme,
   setTheme,
-  selectedAppId,
-  setSelectedAppId,
-  uniqueAppIds,
+  selectedDeviceId,
+  setSelectedDeviceId,
+  deviceIdsList = [],
+  tagRegistry = {},
   totalRecords,
   inspectorTotal,
   onToggleMobile
@@ -71,20 +72,25 @@ const Header = ({
       </div>
       
       <div className="top-bar-actions">
-        {/* App Device Selector Dropdown */}
-        {viewMode === 'overview' && (
+        {/* Device Selector Dropdown */}
+        {(viewMode === 'overview' || viewMode === 'datalogger') && (
           <div className="device-selector">
             <span className="selector-label">Device Node:</span>
             <select
-              value={selectedAppId}
-              onChange={(e) => setSelectedAppId(e.target.value)}
+              value={selectedDeviceId}
+              onChange={(e) => setSelectedDeviceId(e.target.value)}
               className="app-id-select"
             >
-              {uniqueAppIds.map(id => (
-                <option key={id} value={id}>
-                  {id === 'All' ? 'All Devices' : `App ${id.substring(0, 10)}...`}
-                </option>
-              ))}
+              <option value="All">All Devices</option>
+              {deviceIdsList.map(id => {
+                const tag = tagRegistry[id];
+                const label = tag ? `Device #${id} (${tag.name})` : `Device #${id}`;
+                return (
+                  <option key={id} value={id}>
+                    {label}
+                  </option>
+                );
+              })}
             </select>
           </div>
         )}
