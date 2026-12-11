@@ -19,6 +19,7 @@ class PresignUploadResponse(BaseModel):
 
 class ExportRequest(BaseModel):
     device_id: Optional[str] = "All"
+    app_id: Optional[str] = "All"
     start_time: Optional[str] = None
     end_time: Optional[str] = None
     sort_order: str = Field("desc", pattern="^(asc|desc)$")

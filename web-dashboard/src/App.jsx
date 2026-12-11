@@ -433,6 +433,7 @@ function App() {
             <DataExport 
               theme={theme}
               deviceIdsList={availableDeviceIds}
+              appIdsList={availableAppIds}
               tagRegistry={tagRegistry}
               showNotification={showNotification}
             />

@@ -28,6 +28,7 @@ export const downloadCsvExport = async (params = {}) => {
   const mode = params.exportType === 'samples' ? 'points' : 'headers';
   const payload = {
     device_id: params.deviceId || 'All',
+    app_id: params.appId || 'All',
     start_time: params.startTime || null,
     end_time: params.endTime || null,
     sort_order: params.sortOrder || 'desc',

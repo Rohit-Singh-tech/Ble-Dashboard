@@ -282,3 +282,25 @@ def test_apps_listing_app_filter_and_total_counts(aws_fakes):
     assert proc_res.status_code == 200
     assert proc_res.json()["count"] == 1
     assert proc_res.json()["total_count"] == 3
+
+    # Export filtered by app_id should only include matching packets
+    exp_res = client.post(
+        "/api/packets/datalogger/export",
+        json={
+            "device_id": "All",
+            "app_id": "app-alpha",
+            "start_time": "2026-12-10T00:00:00.000Z",
+            "end_time": "2026-12-10T23:59:59.000Z",
+            "mode": "headers",
+        },
+        headers=jwt_headers,
+    )
+    assert exp_res.status_code == 202
+    exp_job_id = exp_res.json()["job_id"]
+    exp_sqs_body = aws_fakes["sqs"].messages[-1]["MessageBody"]
+    assert export_handler({"Records": [{"messageId": "m-app", "body": exp_sqs_body}]}) == {"batchItemFailures": []}
+    exp_job = client.get(f"/api/jobs/EXPORT/{exp_job_id}", headers=jwt_headers).json()
+    csv_text = aws_fakes["s3"].objects[("blesense-data-test", exp_job["s3_key"])]["Body"].decode("utf-8")
+    csv_lines = csv_text.strip().splitlines()
+    assert len(csv_lines) == 3  # 1 header + 2 app-alpha packets
+    assert all(line.startswith("app-alpha,") for line in csv_lines[1:])

@@ -20,6 +20,7 @@ def build_csv_bytes(
     end_time: Optional[str] = None,
     sort_order: str = "desc",
     mode: str = "points",
+    app_id: Optional[str] = "All",
 ) -> bytes:
     """Query DynamoDB telemetry items, unpack 240B binary XYZ points, and return CSV bytes."""
     buf = io.StringIO()
@@ -56,6 +57,7 @@ def build_csv_bytes(
         start_time=start_time,
         end_time=end_time,
         sort_order=sort_order,
+        app_id=app_id,
     ):
         if mode == "points":
             for pt in hdr.get("points", []):
@@ -110,6 +112,7 @@ def process_export_message(
             end_time=msg.get("end_time"),
             sort_order=msg.get("sort_order", "desc"),
             mode=msg.get("mode", "points"),
+            app_id=msg.get("app_id", "All"),
         )
         s3_key = f"exports/{job_id}/ble_sense_export.csv"
         s3.put_object(

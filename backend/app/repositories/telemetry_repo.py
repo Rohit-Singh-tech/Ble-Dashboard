@@ -436,6 +436,7 @@ class TelemetryRepository:
         start_time: Optional[str] = None,
         end_time: Optional[str] = None,
         sort_order: str = "desc",
+        app_id: Optional[str] = None,
     ):
         """Generator yielding all matching headers (with points_bin) for CSV export."""
         cursor = None
@@ -449,6 +450,7 @@ class TelemetryRepository:
                 cursor=cursor,
                 include_points=True,
                 max_day_lookback=90,
+                app_id=app_id,
             )
             for item in items:
                 yield item

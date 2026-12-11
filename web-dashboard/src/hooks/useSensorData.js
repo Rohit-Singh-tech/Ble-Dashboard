@@ -189,7 +189,7 @@ export function useSensorData({
   }, [token, viewMode, fetchDeviceIds]);
 
   useEffect(() => {
-    if (token && viewMode === 'overview') {
+    if (token && (viewMode === 'overview' || viewMode === 'export')) {
       fetchAppIds();
     }
   }, [token, viewMode, fetchAppIds]);

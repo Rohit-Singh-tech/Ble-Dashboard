@@ -31,6 +31,7 @@ def ingest_datalogger_async(
 @router.get("/processed")
 def get_processed_headers(
     device_id: Optional[str] = Query("All", alias="deviceId"),
+    app_id: Optional[str] = Query("All", alias="appId"),
     start_time: Optional[str] = Query(None, alias="startTime"),
     end_time: Optional[str] = Query(None, alias="endTime"),
     limit: int = Query(10, ge=1, le=100),
@@ -50,12 +51,14 @@ def get_processed_headers(
         sort_order=sort_order,
         cursor=cursor,
         include_points=include_points,
+        app_id=app_id,
     )
     total_count = (
         telemetry_repo.count_overview(
             device_id=device_id,
             start_time=start_time,
             end_time=end_time,
+            app_id=app_id,
         )
         if include_total
         else len(items)

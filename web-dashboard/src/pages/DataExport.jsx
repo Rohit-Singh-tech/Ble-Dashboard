@@ -10,10 +10,12 @@ const DownloadIcon = () => (
   </svg>
 );
 
-const DataExport = ({ theme = 'dark', deviceIdsList = [], tagRegistry = {}, showNotification }) => {
+const DataExport = ({ theme = 'dark', deviceIdsList = [], appIdsList = [], tagRegistry = {}, showNotification }) => {
   const [selectedDeviceId, setSelectedDeviceId] = useState('All');
+  const [selectedAppId, setSelectedAppId] = useState('All');
   const [startTime, setStartTime] = useState('');
   const [endTime, setEndTime] = useState('');
+  const [activePreset, setActivePreset] = useState('all');
   const [exportType, setExportType] = useState('packets'); // 'packets' or 'samples'
   const [sortOrder, setSortOrder] = useState('desc');
   
@@ -35,7 +37,8 @@ const DataExport = ({ theme = 'dark', deviceIdsList = [], tagRegistry = {}, show
   const [modalError, setModalError] = useState(null);
 
   // Quick Preset Helper
-  const applyPreset = (hours) => {
+  const applyPreset = (hours, presetKey) => {
+    setActivePreset(presetKey);
     if (!hours) {
       setStartTime('');
       setEndTime('');
@@ -53,6 +56,8 @@ const DataExport = ({ theme = 'dark', deviceIdsList = [], tagRegistry = {}, show
     setEndTime(formatLocal(end));
   };
 
+  const effectivePreset = !startTime && !endTime ? 'all' : activePreset;
+
   // Fetch Live Preview & Count matching current filters
   useEffect(() => {
     let isSubscribed = true;
@@ -67,6 +72,7 @@ const DataExport = ({ theme = 'dark', deviceIdsList = [], tagRegistry = {}, show
         const params = {
           limit: 5,
           deviceId: selectedDeviceId !== 'All' ? selectedDeviceId : undefined,
+          appId: selectedAppId !== 'All' ? selectedAppId : undefined,
           startTime: toUtcIso(startTime),
           endTime: toUtcIso(endTime, true),
           sortOrder: sortOrder
@@ -90,7 +96,7 @@ const DataExport = ({ theme = 'dark', deviceIdsList = [], tagRegistry = {}, show
     return () => {
       isSubscribed = false;
     };
-  }, [selectedDeviceId, startTime, endTime, sortOrder]);
+  }, [selectedDeviceId, selectedAppId, startTime, endTime, sortOrder]);
 
   const handleTriggerExport = async () => {
     if (previewCount === 0) {
@@ -106,6 +112,7 @@ const DataExport = ({ theme = 'dark', deviceIdsList = [], tagRegistry = {}, show
 
       const params = {
         deviceId: selectedDeviceId !== 'All' ? selectedDeviceId : undefined,
+        appId: selectedAppId !== 'All' ? selectedAppId : undefined,
         startTime: toUtcIso(startTime),
         endTime: toUtcIso(endTime, true),
         exportType: exportType,
@@ -134,34 +141,63 @@ const DataExport = ({ theme = 'dark', deviceIdsList = [], tagRegistry = {}, show
             <span>Export Parameters</span>
           </h3>
 
-          {/* Device ID Selection */}
-          <div style={{ marginBottom: '1.25rem' }}>
-            <label style={{ display: 'block', fontSize: '0.85rem', color: 'var(--text-secondary)', marginBottom: '6px', fontWeight: 500 }}>
-              Device Node ID:
-            </label>
-            <select
-              value={selectedDeviceId}
-              onChange={(e) => setSelectedDeviceId(e.target.value)}
-              style={{
-                width: '100%',
-                background: 'var(--input-bg)',
-                color: 'var(--text-main)',
-                border: '1px solid var(--card-border)',
-                padding: '10px 14px',
-                borderRadius: '10px',
-                fontSize: '0.9rem',
-                outline: 'none'
-              }}
-            >
-              <option value="All">All Registered Device Nodes</option>
-              {deviceIdsList.map(id => {
-                const tag = tagRegistry[id];
-                const label = tag ? `Device #${id} (${tag.name})` : `Device #${id}`;
-                return (
-                  <option key={id} value={id}>{label}</option>
-                );
-              })}
-            </select>
+          {/* Device & App ID Selection */}
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '12px', marginBottom: '1.25rem' }}>
+            <div>
+              <label style={{ display: 'block', fontSize: '0.85rem', color: 'var(--text-secondary)', marginBottom: '6px', fontWeight: 500 }}>
+                Device Node ID:
+              </label>
+              <select
+                value={selectedDeviceId}
+                onChange={(e) => setSelectedDeviceId(e.target.value)}
+                style={{
+                  width: '100%',
+                  background: 'var(--input-bg)',
+                  color: 'var(--text-main)',
+                  border: '1px solid var(--card-border)',
+                  padding: '10px 14px',
+                  borderRadius: '10px',
+                  fontSize: '0.9rem',
+                  outline: 'none'
+                }}
+              >
+                <option value="All">All Registered Device Nodes</option>
+                {deviceIdsList.map(id => {
+                  const tag = tagRegistry[id];
+                  const label = tag ? `Device #${id} (${tag.name})` : `Device #${id}`;
+                  return (
+                    <option key={id} value={id}>{label}</option>
+                  );
+                })}
+              </select>
+            </div>
+
+            <div>
+              <label style={{ display: 'block', fontSize: '0.85rem', color: 'var(--text-secondary)', marginBottom: '6px', fontWeight: 500 }}>
+                App ID (Source):
+              </label>
+              <select
+                value={selectedAppId}
+                onChange={(e) => setSelectedAppId(e.target.value)}
+                style={{
+                  width: '100%',
+                  background: 'var(--input-bg)',
+                  color: 'var(--text-main)',
+                  border: '1px solid var(--card-border)',
+                  padding: '10px 14px',
+                  borderRadius: '10px',
+                  fontSize: '0.9rem',
+                  outline: 'none'
+                }}
+              >
+                <option value="All">All App IDs</option>
+                {appIdsList.map(id => (
+                  <option key={id} value={id} title={id}>
+                    {id.length > 22 ? `${id.slice(0, 10)}…${id.slice(-6)}` : id}
+                  </option>
+                ))}
+              </select>
+            </div>
           </div>
 
           {/* Quick Presets */}
@@ -169,28 +205,32 @@ const DataExport = ({ theme = 'dark', deviceIdsList = [], tagRegistry = {}, show
             <label style={{ display: 'block', fontSize: '0.85rem', color: 'var(--text-secondary)', marginBottom: '6px', fontWeight: 500 }}>
               Time Range Presets:
             </label>
-            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+            <div className="overview-preset-group" role="group" aria-label="Export Time Range Presets">
               <button
-                onClick={() => applyPreset(24)}
-                style={{ background: 'var(--input-bg)', border: '1px solid var(--card-border)', color: 'var(--text-main)', padding: '6px 12px', borderRadius: '8px', fontSize: '0.8rem', cursor: 'pointer' }}
+                type="button"
+                onClick={() => applyPreset(24, '24h')}
+                className={`overview-preset-btn ${effectivePreset === '24h' ? 'active' : ''}`}
               >
                 Last 24h
               </button>
               <button
-                onClick={() => applyPreset(168)}
-                style={{ background: 'var(--input-bg)', border: '1px solid var(--card-border)', color: 'var(--text-main)', padding: '6px 12px', borderRadius: '8px', fontSize: '0.8rem', cursor: 'pointer' }}
+                type="button"
+                onClick={() => applyPreset(168, '7d')}
+                className={`overview-preset-btn ${effectivePreset === '7d' ? 'active' : ''}`}
               >
                 Last 7 Days
               </button>
               <button
-                onClick={() => applyPreset(720)}
-                style={{ background: 'var(--input-bg)', border: '1px solid var(--card-border)', color: 'var(--text-main)', padding: '6px 12px', borderRadius: '8px', fontSize: '0.8rem', cursor: 'pointer' }}
+                type="button"
+                onClick={() => applyPreset(720, '30d')}
+                className={`overview-preset-btn ${effectivePreset === '30d' ? 'active' : ''}`}
               >
                 Last 30 Days
               </button>
               <button
-                onClick={() => applyPreset(null)}
-                style={{ background: 'rgba(255, 107, 107, 0.1)', border: '1px solid rgba(255, 107, 107, 0.2)', color: '#FF6B6B', padding: '6px 12px', borderRadius: '8px', fontSize: '0.8rem', cursor: 'pointer', fontWeight: 600 }}
+                type="button"
+                onClick={() => applyPreset(null, 'all')}
+                className={`overview-preset-btn ${effectivePreset === 'all' ? 'active' : ''}`}
               >
                 All Time
               </button>
@@ -206,7 +246,10 @@ const DataExport = ({ theme = 'dark', deviceIdsList = [], tagRegistry = {}, show
               <input
                 type="datetime-local"
                 value={startTime}
-                onChange={(e) => setStartTime(e.target.value)}
+                onChange={(e) => {
+                  setActivePreset('custom');
+                  setStartTime(e.target.value);
+                }}
                 style={{
                   width: '100%',
                   background: 'var(--input-bg)',
@@ -226,7 +269,10 @@ const DataExport = ({ theme = 'dark', deviceIdsList = [], tagRegistry = {}, show
               <input
                 type="datetime-local"
                 value={endTime}
-                onChange={(e) => setEndTime(e.target.value)}
+                onChange={(e) => {
+                  setActivePreset('custom');
+                  setEndTime(e.target.value);
+                }}
                 style={{
                   width: '100%',
                   background: 'var(--input-bg)',
@@ -374,7 +420,7 @@ const DataExport = ({ theme = 'dark', deviceIdsList = [], tagRegistry = {}, show
           <div>
             <h4 style={{ margin: 0, fontSize: '1.05rem', fontWeight: 600 }}>Matched Dataset Preview</h4>
             <span style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
-              Showing sample match matching filters ({selectedDeviceId !== 'All' ? `Device #${selectedDeviceId}` : 'All Devices'})
+              Showing sample match matching filters ({selectedDeviceId !== 'All' ? `Device #${selectedDeviceId}` : 'All Devices'}{selectedAppId !== 'All' ? ` • App ${selectedAppId.slice(0, 10)}…` : ''})
             </span>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: '15px' }}>
@@ -404,7 +450,8 @@ const DataExport = ({ theme = 'dark', deviceIdsList = [], tagRegistry = {}, show
               <thead>
                 <tr>
                   <th>HEADER ID</th>
-                  <th>TIMESTAMP (UTC)</th>
+                  <th>TIMESTAMP</th>
+                  <th>APP ID</th>
                   <th>DEVICE ID</th>
                   <th>SEQ #</th>
                   <th>TOTAL PKTS</th>
@@ -419,6 +466,9 @@ const DataExport = ({ theme = 'dark', deviceIdsList = [], tagRegistry = {}, show
                     <tr key={key}>
                       <td style={{ fontWeight: 600 }}>#{pkt.packet_id_num}</td>
                       <td>{new Date(ts).toLocaleString()}</td>
+                      <td style={{ fontFamily: 'monospace', color: 'var(--text-secondary)' }} title={pkt.app_id}>
+                        {pkt.app_id ? `${pkt.app_id.slice(0, 12)}...` : 'Unknown'}
+                      </td>
                       <td><span className="sensor-tag datalogger">Tag #{pkt.device_id}</span></td>
                       <td>#{pkt.packet_id_num}</td>
                       <td>{pkt.total_packets}</td>
