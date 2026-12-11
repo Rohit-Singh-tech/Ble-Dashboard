@@ -1,6 +1,6 @@
 import json
 import uuid
-from typing import Any, Dict, Optional, Union
+from typing import Any, Dict, List, Optional, Union
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
 from app.config import settings
 from app.db.aws_clients import get_sqs_client
