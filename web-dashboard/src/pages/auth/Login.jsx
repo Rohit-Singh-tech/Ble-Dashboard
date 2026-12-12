@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import api from '../../api';
 
 const MailIcon = () => (
@@ -36,19 +36,182 @@ const EyeIcon = ({ open }) =>
     </svg>
   );
 
-const KeyIcon = () => (
-  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-    <circle cx="7.5" cy="15.5" r="4.5" />
-    <path d="m21 2-9.6 9.6" />
-    <path d="m15.5 7.5 3 3L22 7l-3-3" />
+const ShieldMailIcon = () => (
+  <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+    <path d="m9 12 2 2 4-4" />
   </svg>
 );
 
 const ArrowLeftIcon = () => (
-  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
     <path d="m12 19-7-7 7-7" />
     <path d="M19 12H5" />
   </svg>
+);
+
+const OtpDigitInput = ({ value, onChange, disabled }) => {
+  const inputRefs = useRef([]);
+  const digits = Array.from({ length: 6 }, (_, idx) => value[idx] || '');
+
+  useEffect(() => {
+    inputRefs.current[0]?.focus();
+  }, []);
+
+  const updateAt = (index, char) => {
+    const clean = char.replace(/\D/g, '');
+    if (!clean) {
+      const next = digits.map((d, i) => (i === index ? '' : d)).join('');
+      onChange(next);
+      return;
+    }
+
+    if (clean.length > 1) {
+      const pasted = clean.slice(0, 6);
+      onChange(pasted);
+      const focusIdx = Math.min(pasted.length - 1, 5);
+      inputRefs.current[focusIdx]?.focus();
+      return;
+    }
+
+    const nextDigits = [...digits];
+    nextDigits[index] = clean;
+    onChange(nextDigits.join(''));
+    if (index < 5) {
+      inputRefs.current[index + 1]?.focus();
+    }
+  };
+
+  const handleKeyDown = (index, e) => {
+    if (e.key === 'Backspace') {
+      if (digits[index]) {
+        e.preventDefault();
+        updateAt(index, '');
+      } else if (index > 0) {
+        e.preventDefault();
+        const prevIdx = index - 1;
+        const nextDigits = [...digits];
+        nextDigits[prevIdx] = '';
+        onChange(nextDigits.join(''));
+        inputRefs.current[prevIdx]?.focus();
+      }
+    } else if (e.key === 'ArrowLeft' && index > 0) {
+      e.preventDefault();
+      inputRefs.current[index - 1]?.focus();
+    } else if (e.key === 'ArrowRight' && index < 5) {
+      e.preventDefault();
+      inputRefs.current[index + 1]?.focus();
+    }
+  };
+
+  const handlePaste = (e) => {
+    e.preventDefault();
+    const pasted = (e.clipboardData?.getData('text') || '').replace(/\D/g, '').slice(0, 6);
+    if (!pasted) return;
+    onChange(pasted);
+    const focusIdx = Math.min(pasted.length - 1, 5);
+    inputRefs.current[focusIdx]?.focus();
+  };
+
+  return (
+    <div className="auth-otp-boxes" role="group" aria-label="6-digit verification code">
+      {digits.map((digit, idx) => (
+        <input
+          key={idx}
+          ref={(el) => {
+            inputRefs.current[idx] = el;
+          }}
+          className={`auth-otp-digit ${digit ? 'filled' : ''}`}
+          type="text"
+          inputMode="numeric"
+          autoComplete={idx === 0 ? 'one-time-code' : 'off'}
+          maxLength={6}
+          aria-label={`OTP digit ${idx + 1}`}
+          value={digit}
+          onChange={(e) => updateAt(idx, e.target.value)}
+          onKeyDown={(e) => handleKeyDown(idx, e)}
+          onPaste={handlePaste}
+          disabled={disabled}
+        />
+      ))}
+    </div>
+  );
+};
+
+const OtpVerificationPanel = ({
+  title,
+  subtitle,
+  email,
+  otp,
+  onOtpChange,
+  onSubmit,
+  onResend,
+  onEdit,
+  editLabel,
+  onBack,
+  backLabel,
+  submitLabel,
+  submittingLabel,
+  loading,
+  resendCooldown,
+}) => (
+  <div className="auth-form auth-otp-panel">
+    <button
+      type="button"
+      className="auth-card-back-btn"
+      onClick={onBack}
+      disabled={loading}
+      aria-label={backLabel}
+      title={backLabel}
+    >
+      <ArrowLeftIcon />
+    </button>
+
+    <div className="auth-otp-hero">
+      <div className="auth-otp-badge" aria-hidden="true">
+        <ShieldMailIcon />
+      </div>
+      <h3>{title}</h3>
+      <p className="auth-otp-subtitle">{subtitle}</p>
+      <div className="auth-otp-email-chip">
+        <MailIcon />
+        <span>{email}</span>
+      </div>
+    </div>
+
+    <form onSubmit={onSubmit} autoComplete="off">
+      <OtpDigitInput value={otp} onChange={onOtpChange} disabled={loading} />
+      <p className="auth-otp-expiry">Code expires in 10 minutes</p>
+
+      <button type="submit" className="btn-auth-submit" disabled={loading || otp.length !== 6}>
+        {loading ? submittingLabel : submitLabel}
+      </button>
+    </form>
+
+    <div className="auth-otp-footer">
+      {resendCooldown > 0 ? (
+        <span className="auth-otp-cooldown">Resend OTP in {resendCooldown}s</span>
+      ) : (
+        <button
+          type="button"
+          className="auth-forgot-link"
+          onClick={onResend}
+          disabled={loading}
+        >
+          Resend OTP
+        </button>
+      )}
+
+      <button
+        type="button"
+        className="auth-forgot-link"
+        onClick={onEdit}
+        disabled={loading}
+      >
+        {editLabel}
+      </button>
+    </div>
+  </div>
 );
 
 const GoogleIcon = () => (
@@ -369,33 +532,52 @@ const Login = ({ onLoginSuccess, showNotification }) => {
   const isBusy = loading || googleLoading;
 
   if (mode === 'forgot') {
-    const stepIndex = forgotStep === 'email' ? 1 : forgotStep === 'otp' ? 2 : 3;
+    if (forgotStep === 'otp') {
+      return (
+        <OtpVerificationPanel
+          title="Verify Verification Code"
+          subtitle="Enter the 6-digit OTP sent to"
+          email={email.trim()}
+          otp={otp}
+          onOtpChange={setOtp}
+          onSubmit={handleVerifyOtp}
+          onResend={() => handleSendOtp()}
+          onEdit={() => setForgotStep('email')}
+          editLabel="Change email"
+          onBack={backToSignIn}
+          backLabel="Back to Sign In"
+          submitLabel="Verify OTP"
+          submittingLabel="Verifying OTP..."
+          loading={loading}
+          resendCooldown={resendCooldown}
+        />
+      );
+    }
+
     return (
       <div className="auth-form">
-        <div className="auth-step-header">
-          <div className="auth-step-pills" aria-label="Password recovery progress">
-            <span className={`auth-step-pill ${stepIndex >= 1 ? 'active' : ''}`}>1. Email</span>
-            <span className={`auth-step-pill ${stepIndex >= 2 ? 'active' : ''}`}>2. OTP</span>
-            <span className={`auth-step-pill ${stepIndex >= 3 ? 'active' : ''}`}>3. Password</span>
-          </div>
-          <h3>
-            {forgotStep === 'email'
-              ? 'Recover Password'
-              : forgotStep === 'otp'
-              ? 'Enter Verification OTP'
-              : 'Create New Password'}
-          </h3>
+        <button
+          type="button"
+          className="auth-card-back-btn"
+          onClick={backToSignIn}
+          disabled={loading}
+          aria-label="Back to Sign In"
+          title="Back to Sign In"
+        >
+          <ArrowLeftIcon />
+        </button>
+
+        <div className="auth-panel-header">
+          <h3>{forgotStep === 'email' ? 'Recover Password' : 'Create New Password'}</h3>
           <p>
             {forgotStep === 'email'
               ? 'Enter your registered email ID to receive a 6-digit verification code.'
-              : forgotStep === 'otp'
-              ? `We sent a 6-digit code to ${email.trim()}. It expires in 10 minutes.`
               : 'Set a strong new password (at least 8 characters) for your account.'}
           </p>
         </div>
 
         {forgotStep === 'email' && (
-          <form onSubmit={handleSendOtp}>
+          <form onSubmit={handleSendOtp} autoComplete="off">
             <div className="form-group">
               <label htmlFor="forgot-email">Registered Email ID</label>
               <div className="auth-input-wrap">
@@ -418,55 +600,8 @@ const Login = ({ onLoginSuccess, showNotification }) => {
           </form>
         )}
 
-        {forgotStep === 'otp' && (
-          <form onSubmit={handleVerifyOtp}>
-            <div className="form-group">
-              <div className="auth-label-row">
-                <label htmlFor="forgot-otp">6-Digit OTP</label>
-                <button
-                  type="button"
-                  className="auth-forgot-link"
-                  onClick={() => setForgotStep('email')}
-                  disabled={loading}
-                >
-                  Change email
-                </button>
-              </div>
-              <div className="auth-input-wrap">
-                <span className="auth-input-icon"><KeyIcon /></span>
-                <input
-                  id="forgot-otp"
-                  className="auth-otp-input"
-                  type="text"
-                  inputMode="numeric"
-                  autoComplete="one-time-code"
-                  maxLength={6}
-                  required
-                  placeholder="000000"
-                  value={otp}
-                  onChange={(e) => setOtp(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                  disabled={loading}
-                />
-              </div>
-            </div>
-            <button type="submit" className="btn-auth-submit" disabled={loading || otp.length !== 6}>
-              {loading ? 'Verifying OTP...' : 'Verify OTP'}
-            </button>
-            <div className="auth-otp-actions">
-              <button
-                type="button"
-                className="auth-forgot-link"
-                onClick={() => handleSendOtp()}
-                disabled={loading || resendCooldown > 0}
-              >
-                {resendCooldown > 0 ? `Resend OTP in ${resendCooldown}s` : 'Resend OTP'}
-              </button>
-            </div>
-          </form>
-        )}
-
         {forgotStep === 'reset' && (
-          <form onSubmit={handleResetPassword}>
+          <form onSubmit={handleResetPassword} autoComplete="off">
             <div className="form-group">
               <label htmlFor="forgot-new-password">New Password</label>
               <div className="auth-input-wrap">
@@ -526,12 +661,29 @@ const Login = ({ onLoginSuccess, showNotification }) => {
             </button>
           </form>
         )}
-
-        <button type="button" className="auth-back-link" onClick={backToSignIn} disabled={loading}>
-          <ArrowLeftIcon />
-          <span>Back to Sign In</span>
-        </button>
       </div>
+    );
+  }
+
+  if (mode === 'signup' && signupStep === 'otp') {
+    return (
+      <OtpVerificationPanel
+        title="Verify Your Email"
+        subtitle="Enter the 6-digit verification code sent to"
+        email={email.trim()}
+        otp={otp}
+        onOtpChange={setOtp}
+        onSubmit={handleVerifySignupOtp}
+        onResend={() => handleSendSignupOtp()}
+        onEdit={() => setSignupStep('form')}
+        editLabel="Edit details"
+        onBack={() => switchMode('signup')}
+        backLabel="Back to Sign Up"
+        submitLabel="Verify OTP & Create Account"
+        submittingLabel="Verifying OTP..."
+        loading={loading}
+        resendCooldown={resendCooldown}
+      />
     );
   }
 
@@ -560,66 +712,7 @@ const Login = ({ onLoginSuccess, showNotification }) => {
         </button>
       </div>
 
-      {mode === 'signup' && signupStep === 'otp' ? (
-        <form key="signup-otp-form" onSubmit={handleVerifySignupOtp} autoComplete="off">
-          <div className="auth-step-header">
-            <div className="auth-step-pills" aria-label="Account verification progress">
-              <span className="auth-step-pill active">1. Details</span>
-              <span className="auth-step-pill active">2. Verify OTP</span>
-            </div>
-            <h3>Verify Your Email</h3>
-            <p>
-              Enter the 6-digit OTP sent to {email.trim()} to create your account.
-            </p>
-          </div>
-
-          <div className="form-group">
-            <div className="auth-label-row">
-              <label htmlFor="signup-otp">6-Digit OTP</label>
-              <button
-                type="button"
-                className="auth-forgot-link"
-                onClick={() => setSignupStep('form')}
-                disabled={isBusy}
-              >
-                Edit details
-              </button>
-            </div>
-            <div className="auth-input-wrap">
-              <span className="auth-input-icon"><KeyIcon /></span>
-              <input
-                id="signup-otp"
-                className="auth-otp-input"
-                type="text"
-                inputMode="numeric"
-                autoComplete="one-time-code"
-                maxLength={6}
-                required
-                placeholder="000000"
-                value={otp}
-                onChange={(e) => setOtp(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                disabled={isBusy}
-              />
-            </div>
-          </div>
-
-          <button type="submit" className="btn-auth-submit" disabled={isBusy || otp.length !== 6}>
-            {loading ? 'Verifying OTP...' : 'Verify OTP & Create Account'}
-          </button>
-
-          <div className="auth-otp-actions">
-            <button
-              type="button"
-              className="auth-forgot-link"
-              onClick={() => handleSendSignupOtp()}
-              disabled={isBusy || resendCooldown > 0}
-            >
-              {resendCooldown > 0 ? `Resend OTP in ${resendCooldown}s` : 'Resend OTP'}
-            </button>
-          </div>
-        </form>
-      ) : (
-        <form key={`${mode}-form`} onSubmit={handleSubmit} autoComplete="off">
+      <form key={`${mode}-form`} onSubmit={handleSubmit} autoComplete="off">
           {mode === 'signup' && (
             <div className="form-group">
               <label htmlFor="signup-name">Full Name</label>
@@ -716,7 +809,6 @@ const Login = ({ onLoginSuccess, showNotification }) => {
               : 'Sign In'}
           </button>
         </form>
-      )}
 
       <div className="auth-divider">
         <span>or continue with</span>
