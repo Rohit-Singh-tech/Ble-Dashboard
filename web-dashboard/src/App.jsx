@@ -11,9 +11,6 @@ import BleSenseLogo from './components/BleSenseLogo';
 
 // Authentication Pages
 import Login from './pages/auth/Login';
-import Register from './pages/auth/Register';
-import ForgotPassword from './pages/auth/ForgotPassword';
-import ResetPassword from './pages/auth/ResetPassword';
 
 // Application Pages
 import Overview from './pages/Overview';
@@ -33,7 +30,6 @@ function App() {
   
   // Dashboard & Navigation State
   const [viewMode, setViewMode] = useState('overview'); // 'overview', 'datalogger', 'export', 'admin', 'settings'
-  const [authView, setAuthView] = useState('login'); // 'login', 'register', 'forgot-password', 'reset-password'
   const [theme, setTheme] = useState(localStorage.getItem('theme') || 'dark');
   const [apiUrl] = useState(PRIMARY_URL);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(localStorage.getItem('sidebar_collapsed') === 'true');
@@ -104,25 +100,6 @@ function App() {
   
   // Notification Toast Banner State
   const [notification, setNotification] = useState(null);
-
-  // Password Reset Token State
-  const [resetTokenVal, setResetTokenVal] = useState('');
-
-  // Check URL query parameters for reset token or verify callback on initial mount
-  useEffect(() => {
-    const urlParams = new URLSearchParams(window.location.search);
-    const tokenParam = urlParams.get('token');
-    
-    // Check if we are on a reset-password flow
-    if (window.location.pathname.includes('reset-password') || tokenParam) {
-      if (tokenParam) {
-        setToken(''); // Ensure auth views trigger
-        setResetTokenVal(tokenParam);
-        window.location.hash = '#overview';
-        setAuthView('reset-password');
-      }
-    }
-  }, []);
 
   // Hash-based router listener for SPA state synchronization
   useEffect(() => {
@@ -262,49 +239,18 @@ function App() {
         ) : (
           <div className="auth-card glassmorphism">
             <div className="auth-logo">
-              <BleSenseLogo size={68} className="auth-brand-logo" />
-              <h2>BLE Sensor</h2>
+              <BleSenseLogo size={64} className="auth-brand-logo" />
+              <h2>BLE Sense</h2>
+              <p className="auth-tagline">Live Telemetry &amp; Control Center</p>
             </div>
-            
-            {authView === 'login' && (
-              <Login 
-                apiUrl={apiUrl} 
-                onLoginSuccess={(t) => {
-                  localStorage.setItem('token', t);
-                  setToken(t);
-                }} 
-                setAuthView={setAuthView} 
-                showNotification={showNotification} 
-              />
-            )}
 
-            {authView === 'register' && (
-              <Register 
-                apiUrl={apiUrl} 
-                setAuthView={setAuthView} 
-                showNotification={showNotification} 
-              />
-            )}
-
-            {authView === 'forgot-password' && (
-              <ForgotPassword 
-                apiUrl={apiUrl} 
-                setAuthView={setAuthView} 
-                showNotification={showNotification} 
-              />
-            )}
-
-            {authView === 'reset-password' && (
-              <ResetPassword 
-                apiUrl={apiUrl} 
-                resetTokenVal={resetTokenVal}
-                setResetTokenVal={setResetTokenVal} 
-                setAuthView={setAuthView} 
-                showNotification={showNotification} 
-              />
-            )}
-            
-
+            <Login
+              onLoginSuccess={(t) => {
+                localStorage.setItem('token', t);
+                setToken(t);
+              }}
+              showNotification={showNotification}
+            />
           </div>
         )}
       </div>

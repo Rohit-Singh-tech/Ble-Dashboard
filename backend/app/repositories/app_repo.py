@@ -67,6 +67,7 @@ class AppRepository:
         is_verified: bool = False,
         is_superuser: bool = False,
         verification_token: Optional[str] = None,
+        auth_provider: str = "local",
     ) -> Dict[str, Any]:
         user_id = str(uuid.uuid4())
         now = _now_iso()
@@ -82,6 +83,7 @@ class AppRepository:
             "is_active": is_active,
             "is_verified": is_verified,
             "is_superuser": is_superuser,
+            "auth_provider": auth_provider,
             "verification_token": verification_token,
             "reset_token": None,
             "created_at": now,

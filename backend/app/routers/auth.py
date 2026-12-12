@@ -1,10 +1,18 @@
 from datetime import datetime, timezone
+import json
+from typing import Optional
+import urllib.error
+import urllib.parse
+import urllib.request
+import uuid
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import HTMLResponse
+from app.config import settings
 from app.repositories.app_repo import AppRepository
 from app.routers.deps import get_app_repo
 from app.schemas.auth import (
     ForgotPasswordRequest,
+    GoogleLoginRequest,
     ResetPasswordRequest,
     Token,
     UserLogin,
@@ -36,25 +44,127 @@ def _to_user_out(item: dict) -> UserOut:
     )
 
 
+def _derive_unique_username(repo: AppRepository, desired: str, email: str) -> str:
+    base = (desired or "").strip() or email.split("@")[0]
+    base = base[:44]
+    if not repo.get_user_by_identifier(base):
+        return base
+    return f"{base}_{uuid.uuid4().hex[:5]}"
+
+
+def _verify_google_token(credential: Optional[str] = None, access_token: Optional[str] = None) -> dict:
+    """Verify a Google ID token or OAuth access token directly against Google endpoints."""
+    if not settings.GOOGLE_CLIENT_ID:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Google sign-in is not configured on the server",
+        )
+
+    try:
+        if credential:
+            url = f"https://oauth2.googleapis.com/tokeninfo?id_token={urllib.parse.quote(credential)}"
+            with urllib.request.urlopen(url, timeout=8) as resp:
+                info = json.loads(resp.read().decode("utf-8"))
+            if info.get("aud") != settings.GOOGLE_CLIENT_ID:
+                raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid Google client audience")
+            if str(info.get("email_verified", "")).lower() != "true":
+                raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Google email is not verified")
+            return {
+                "email": info.get("email"),
+                "name": info.get("name") or (info.get("email") or "").split("@")[0],
+            }
+
+        if access_token:
+            tokeninfo_url = f"https://oauth2.googleapis.com/tokeninfo?access_token={urllib.parse.quote(access_token)}"
+            with urllib.request.urlopen(tokeninfo_url, timeout=8) as resp:
+                token_info = json.loads(resp.read().decode("utf-8"))
+            aud = token_info.get("aud") or token_info.get("azp")
+            if aud != settings.GOOGLE_CLIENT_ID:
+                raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid Google client audience")
+
+            req = urllib.request.Request(
+                "https://www.googleapis.com/oauth2/v3/userinfo",
+                headers={"Authorization": f"Bearer {access_token}"},
+            )
+            with urllib.request.urlopen(req, timeout=8) as resp:
+                profile = json.loads(resp.read().decode("utf-8"))
+            if not profile.get("email_verified"):
+                raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Google email is not verified")
+            return {
+                "email": profile.get("email"),
+                "name": profile.get("name") or (profile.get("email") or "").split("@")[0],
+            }
+    except HTTPException:
+        raise
+    except (urllib.error.URLError, urllib.error.HTTPError, ValueError, KeyError) as exc:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=f"Google authentication failed: {exc}")
+
+    raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Missing Google credential or access_token")
+
+
+@router.get("/config")
+def get_auth_config():
+    """Public auth configuration for the login screen (exposes non-secret Google Client ID)."""
+    return {
+        "google_enabled": bool(settings.GOOGLE_CLIENT_ID),
+        "google_client_id": settings.GOOGLE_CLIENT_ID or None,
+    }
+
+
 @router.post("/register", response_model=UserOut, status_code=status.HTTP_201_CREATED)
 def register(payload: UserRegister, repo: AppRepository = Depends(get_app_repo)):
     if repo.get_user_by_email(payload.email):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Email already registered")
-    if repo.get_user_by_identifier(payload.username):
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Username already taken")
 
-    verify_token = generate_random_token()
+    if payload.username:
+        if repo.get_user_by_identifier(payload.username):
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Username already taken")
+        username = payload.username.strip()
+    else:
+        username = _derive_unique_username(repo, payload.email.split("@")[0], payload.email)
+
     user = repo.create_user(
-        username=payload.username,
+        username=username,
         email=payload.email,
         password=payload.password,
-        is_active=False,
-        is_verified=False,
+        is_active=True,
+        is_verified=True,
         is_superuser=False,
-        verification_token=verify_token,
+        verification_token=None,
+        auth_provider="local",
     )
-    send_verification_email(user["email"], user["username"], verify_token)
     return _to_user_out(user)
+
+
+@router.post("/google", response_model=Token)
+def google_login(payload: GoogleLoginRequest, repo: AppRepository = Depends(get_app_repo)):
+    """Authenticate or auto-register a normal user using a verified Google/Gmail token."""
+    profile = _verify_google_token(credential=payload.credential, access_token=payload.access_token)
+    email = (profile.get("email") or "").strip().lower()
+    if not email:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Google account email unavailable")
+
+    user = repo.get_user_by_email(email)
+    if not user:
+        username = _derive_unique_username(repo, profile.get("name") or "", email)
+        user = repo.create_user(
+            username=username,
+            email=email,
+            password=generate_random_token(),
+            is_active=True,
+            is_verified=True,
+            is_superuser=False,
+            verification_token=None,
+            auth_provider="google",
+        )
+    elif not user.get("is_active") or not user.get("is_verified"):
+        user = repo.update_user(
+            email,
+            {"is_active": True, "is_verified": True, "verification_token": None},
+        )
+
+    access_token = create_access_token({"sub": user["email"], "uid": user["user_id"]})
+    return Token(access_token=access_token, user=_to_user_out(user))
 
 
 @router.get("/verify-email", response_class=HTMLResponse)

@@ -61,4 +61,11 @@ jobs:
         run: sam build --use-container
 
       - name: SAM deploy (ble-sense-backend-dev)
-        run: sam deploy --no-confirm-changeset --no-fail-on-empty-changeset --region "${{ env.AWS_REGION }}"
+        env:
+          GOOGLE_CLIENT_ID: ${{ vars.GOOGLE_CLIENT_ID }}
+        run: |
+          if [ -n "$GOOGLE_CLIENT_ID" ]; then
+            sam deploy --no-confirm-changeset --no-fail-on-empty-changeset --region "${{ env.AWS_REGION }}" --parameter-overrides "Environment=dev GoogleClientId=${GOOGLE_CLIENT_ID}"
+          else
+            sam deploy --no-confirm-changeset --no-fail-on-empty-changeset --region "${{ env.AWS_REGION }}"
+          fi

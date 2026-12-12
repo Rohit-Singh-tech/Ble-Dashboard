@@ -3,9 +3,14 @@ from pydantic import BaseModel, EmailStr, Field
 
 
 class UserRegister(BaseModel):
-    username: str = Field(..., min_length=3, max_length=50)
+    username: Optional[str] = Field(default=None, min_length=2, max_length=50)
     email: EmailStr
     password: str = Field(..., min_length=8)
+
+
+class GoogleLoginRequest(BaseModel):
+    credential: Optional[str] = None
+    access_token: Optional[str] = None
 
 
 class UserLogin(BaseModel):

@@ -328,3 +328,71 @@ def test_apps_listing_app_filter_and_total_counts(aws_fakes):
     fb_lines = fb_csv.strip().splitlines()
     assert len(fb_lines) == 2
     assert fb_lines[1].endswith(f",{p3}")
+
+
+def test_normal_user_signup_google_login_and_admin_permissions(aws_fakes, monkeypatch):
+    from app.routers import auth as auth_router
+    from app.config import settings
+
+    client = TestClient(app)
+
+    # 1. Email + Password Sign Up auto-activates as a normal user (is_superuser=False)
+    reg_res = client.post(
+        "/api/auth/register",
+        json={"email": "operator@example.com", "password": "Password123!"},
+    )
+    assert reg_res.status_code == 201
+    reg_user = reg_res.json()
+    assert reg_user["email"] == "operator@example.com"
+    assert reg_user["is_active"] is True
+    assert reg_user["is_verified"] is True
+    assert reg_user["is_superuser"] is False
+
+    # Normal user can log in immediately without email verification
+    login_res = client.post(
+        "/api/auth/login",
+        json={"identifier": "operator@example.com", "password": "Password123!"},
+    )
+    assert login_res.status_code == 200
+    normal_headers = {"Authorization": f"Bearer {login_res.json()['access_token']}"}
+
+    # Normal user can view dashboard data, profile, and read registry, but gets 403 on admin endpoints
+    assert client.get("/api/users/me", headers=normal_headers).status_code == 200
+    assert client.get("/api/packets", headers=normal_headers).status_code == 200
+    assert client.get("/api/registry", headers=normal_headers).status_code == 200
+    assert client.get("/api/users/", headers=normal_headers).status_code == 403
+    assert client.post(
+        "/api/registry",
+        json={"device_id": "99", "name": "Blocked"},
+        headers=normal_headers,
+    ).status_code == 403
+
+    # 2. Public auth config exposes google_enabled / google_client_id
+    monkeypatch.setattr(settings, "GOOGLE_CLIENT_ID", "test-google-client.apps.googleusercontent.com")
+    cfg_res = client.get("/api/auth/config")
+    assert cfg_res.status_code == 200
+    assert cfg_res.json() == {
+        "google_enabled": True,
+        "google_client_id": "test-google-client.apps.googleusercontent.com",
+    }
+
+    # 3. Google / Gmail login creates normal user on first login and logs in seamlessly
+    monkeypatch.setattr(
+        auth_router,
+        "_verify_google_token",
+        lambda credential=None, access_token=None: {
+            "email": "gmail.user@gmail.com",
+            "name": "Gmail User",
+        },
+    )
+    g_res = client.post("/api/auth/google", json={"access_token": "fake-google-token"})
+    assert g_res.status_code == 200
+    g_body = g_res.json()
+    assert g_body["user"]["email"] == "gmail.user@gmail.com"
+    assert g_body["user"]["is_superuser"] is False
+    assert g_body["user"]["is_active"] is True
+    assert g_body["user"]["is_verified"] is True
+
+    gmail_headers = {"Authorization": f"Bearer {g_body['access_token']}"}
+    assert client.get("/api/users/me", headers=gmail_headers).status_code == 200
+    assert client.get("/api/users/", headers=gmail_headers).status_code == 403

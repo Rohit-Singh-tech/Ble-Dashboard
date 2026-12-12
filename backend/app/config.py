@@ -21,6 +21,7 @@ class Settings(BaseSettings):
     JWT_ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60
     INGESTION_API_KEY: str = "dev-only-ingestion-api-key"
+    GOOGLE_CLIENT_ID: str = ""
 
     # Email (Amazon SES)
     SES_FROM_EMAIL: str = "noreply@example.com"

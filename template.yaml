@@ -48,6 +48,11 @@ Parameters:
     NoEcho: true
     Default: AdminChangeMe123!
 
+  GoogleClientId:
+    Type: String
+    Default: ""
+    Description: Optional Google OAuth 2.0 Web Client ID for Gmail Sign-In
+
 Globals:
   Function:
     Runtime: python3.12
@@ -68,6 +73,7 @@ Globals:
         DEFAULT_ADMIN_USERNAME: !Ref DefaultAdminUsername
         DEFAULT_ADMIN_EMAIL: !Ref DefaultAdminEmail
         DEFAULT_ADMIN_PASSWORD: !Ref DefaultAdminPassword
+        GOOGLE_CLIENT_ID: !Ref GoogleClientId
 
 Resources:
   # ------------------------------------------------------------------
