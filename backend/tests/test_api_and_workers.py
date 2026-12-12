@@ -396,3 +396,73 @@ def test_normal_user_signup_google_login_and_admin_permissions(aws_fakes, monkey
     gmail_headers = {"Authorization": f"Bearer {g_body['access_token']}"}
     assert client.get("/api/users/me", headers=gmail_headers).status_code == 200
     assert client.get("/api/users/", headers=gmail_headers).status_code == 403
+
+
+def test_forgot_password_otp_recovery_flow(aws_fakes, monkeypatch):
+    from app.routers import auth as auth_router
+
+    client = TestClient(app)
+
+    reg_res = client.post(
+        "/api/auth/register",
+        json={"email": "otpuser@example.com", "password": "OldPassword123!"},
+    )
+    assert reg_res.status_code == 201
+
+    sent_otps = []
+    monkeypatch.setattr(
+        auth_router,
+        "send_password_reset_otp_email",
+        lambda to_email, username, otp: sent_otps.append((to_email, username, otp)) or True,
+    )
+
+    forgot_res = client.post("/api/auth/forgot-password", json={"email": "otpuser@example.com"})
+    assert forgot_res.status_code == 200
+    assert len(sent_otps) == 1
+    otp_code = sent_otps[0][2]
+    assert len(otp_code) == 6
+    assert otp_code.isdigit()
+
+    wrong_otp = "000000" if otp_code != "000000" else "999999"
+    bad_verify = client.post(
+        "/api/auth/verify-reset-otp",
+        json={"email": "otpuser@example.com", "otp": wrong_otp},
+    )
+    assert bad_verify.status_code == 400
+
+    ok_verify = client.post(
+        "/api/auth/verify-reset-otp",
+        json={"email": "otpuser@example.com", "otp": otp_code},
+    )
+    assert ok_verify.status_code == 200
+    verify_body = ok_verify.json()
+    assert verify_body["verified"] is True
+    reset_token = verify_body["reset_token"]
+    assert reset_token
+
+    reset_res = client.post(
+        "/api/auth/reset-password",
+        json={"token": reset_token, "new_password": "NewPassword456!"},
+    )
+    assert reset_res.status_code == 200
+
+    # Reset token cannot be reused
+    reuse_res = client.post(
+        "/api/auth/reset-password",
+        json={"token": reset_token, "new_password": "AnotherPass789!"},
+    )
+    assert reuse_res.status_code == 400
+
+    # Old password fails, new password succeeds
+    old_login = client.post(
+        "/api/auth/login",
+        json={"identifier": "otpuser@example.com", "password": "OldPassword123!"},
+    )
+    assert old_login.status_code == 401
+
+    new_login = client.post(
+        "/api/auth/login",
+        json={"identifier": "otpuser@example.com", "password": "NewPassword456!"},
+    )
+    assert new_login.status_code == 200
+    assert new_login.json()["access_token"]

@@ -36,22 +36,56 @@ const EyeIcon = ({ open }) =>
     </svg>
   );
 
-const GmailIcon = () => (
-  <svg width="20" height="20" viewBox="0 0 48 48" aria-hidden="true">
-    <path fill="#4CAF50" d="M45 16.2l-5 2.75-5 4.75L35 40h7c1.657 0 3-1.343 3-3V16.2z" />
-    <path fill="#1E88E5" d="M3 16.2l3.614 1.71L13 23.7V40H6c-1.657 0-3-1.343-3-3V16.2z" />
-    <polygon fill="#E53935" points="35,11.2 24,19.45 13,11.2 12,17 13,23.7 24,31.95 35,23.7 36,17" />
-    <path fill="#C62828" d="M3 12.298V16.2l10 7.5V11.2L9.876 8.859C9.132 8.301 8.228 8 7.298 8h0C4.924 8 3 9.924 3 12.298z" />
-    <path fill="#FBC02D" d="M45 12.298V16.2l-10 7.5V11.2l3.124-2.341C38.868 8.301 39.772 8 40.702 8h0C43.076 8 45 9.924 45 12.298z" />
+const KeyIcon = () => (
+  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+    <circle cx="7.5" cy="15.5" r="4.5" />
+    <path d="m21 2-9.6 9.6" />
+    <path d="m15.5 7.5 3 3L22 7l-3-3" />
+  </svg>
+);
+
+const ArrowLeftIcon = () => (
+  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+    <path d="m12 19-7-7 7-7" />
+    <path d="M19 12H5" />
+  </svg>
+);
+
+const GoogleIcon = () => (
+  <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">
+    <path
+      fill="#4285F4"
+      d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
+    />
+    <path
+      fill="#34A853"
+      d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z"
+    />
+    <path
+      fill="#FBBC05"
+      d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z"
+    />
+    <path
+      fill="#EA4335"
+      d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"
+    />
   </svg>
 );
 
 const Login = ({ onLoginSuccess, showNotification }) => {
-  const [mode, setMode] = useState('signin'); // 'signin' | 'signup'
+  const [mode, setMode] = useState('signin'); // 'signin' | 'signup' | 'forgot'
+  const [forgotStep, setForgotStep] = useState('email'); // 'email' | 'otp' | 'reset'
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [otp, setOtp] = useState('');
+  const [resetToken, setResetToken] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [showNewPassword, setShowNewPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
+  const [resendCooldown, setResendCooldown] = useState(0);
   const [loading, setLoading] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
   const [googleClientId, setGoogleClientId] = useState(import.meta.env.VITE_GOOGLE_CLIENT_ID || '');
@@ -72,6 +106,107 @@ const Login = ({ onLoginSuccess, showNotification }) => {
       active = false;
     };
   }, []);
+
+  useEffect(() => {
+    if (resendCooldown <= 0) return undefined;
+    const timer = setInterval(() => {
+      setResendCooldown((prev) => (prev > 1 ? prev - 1 : 0));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [resendCooldown]);
+
+  const openForgotPassword = () => {
+    setMode('forgot');
+    setForgotStep('email');
+    setOtp('');
+    setResetToken('');
+    setNewPassword('');
+    setConfirmPassword('');
+  };
+
+  const backToSignIn = () => {
+    setMode('signin');
+    setForgotStep('email');
+    setOtp('');
+    setResetToken('');
+    setNewPassword('');
+    setConfirmPassword('');
+  };
+
+  const handleSendOtp = async (e) => {
+    if (e) e.preventDefault();
+    const trimmedEmail = email.trim();
+    if (!trimmedEmail) return;
+
+    setLoading(true);
+    try {
+      const res = await api.post('/api/auth/forgot-password', { email: trimmedEmail });
+      setForgotStep('otp');
+      setOtp('');
+      setResendCooldown(30);
+      showNotification(
+        'success',
+        res.data?.message || 'If an account exists for that email, a 6-digit OTP has been sent.'
+      );
+    } catch (error) {
+      showNotification('error', error.response?.data?.detail || 'Failed to send verification OTP.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleVerifyOtp = async (e) => {
+    e.preventDefault();
+    const trimmedEmail = email.trim();
+    const cleanedOtp = otp.trim();
+    if (!trimmedEmail || cleanedOtp.length !== 6) {
+      showNotification('error', 'Please enter the 6-digit OTP sent to your email.');
+      return;
+    }
+
+    setLoading(true);
+    try {
+      const res = await api.post('/api/auth/verify-reset-otp', {
+        email: trimmedEmail,
+        otp: cleanedOtp,
+      });
+      setResetToken(res.data.reset_token);
+      setOtp('');
+      setForgotStep('reset');
+      showNotification('success', 'OTP verified. Create your new password.');
+    } catch (error) {
+      showNotification('error', error.response?.data?.detail || 'Invalid or expired OTP.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleResetPassword = async (e) => {
+    e.preventDefault();
+    if (newPassword.length < 8) {
+      showNotification('error', 'New password must be at least 8 characters.');
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      showNotification('error', 'Passwords do not match.');
+      return;
+    }
+
+    setLoading(true);
+    try {
+      await api.post('/api/auth/reset-password', {
+        token: resetToken,
+        new_password: newPassword,
+      });
+      setPassword('');
+      backToSignIn();
+      showNotification('success', 'Password reset successfully. Sign in with your new password.');
+    } catch (error) {
+      showNotification('error', error.response?.data?.detail || 'Could not reset password.');
+    } finally {
+      setLoading(false);
+    }
+  };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -116,11 +251,11 @@ const Login = ({ onLoginSuccess, showNotification }) => {
     }
   };
 
-  const handleGmailLogin = () => {
+  const handleGoogleLogin = () => {
     if (!googleClientId) {
       showNotification(
         'error',
-        'Gmail login is not configured yet. Set GOOGLE_CLIENT_ID to enable Google OAuth.'
+        'Google login is not configured yet. Set GOOGLE_CLIENT_ID to enable Google OAuth.'
       );
       return;
     }
@@ -147,9 +282,9 @@ const Login = ({ onLoginSuccess, showNotification }) => {
               access_token: tokenResponse.access_token,
             });
             onLoginSuccess(res.data.access_token);
-            showNotification('success', 'Signed in with Gmail.');
+            showNotification('success', 'Signed in with Google.');
           } catch (err) {
-            const detail = err.response?.data?.detail || 'Gmail sign-in failed.';
+            const detail = err.response?.data?.detail || 'Google sign-in failed.';
             showNotification('error', detail);
           } finally {
             setGoogleLoading(false);
@@ -157,17 +292,184 @@ const Login = ({ onLoginSuccess, showNotification }) => {
         },
         error_callback: () => {
           setGoogleLoading(false);
-          showNotification('error', 'Unable to open Gmail sign-in popup.');
+          showNotification('error', 'Unable to open Google sign-in popup.');
         },
       });
       tokenClient.requestAccessToken({ prompt: 'select_account' });
     } catch (err) {
       setGoogleLoading(false);
-      showNotification('error', 'Failed to initialize Gmail sign-in.');
+      showNotification('error', 'Failed to initialize Google sign-in.');
     }
   };
 
   const isBusy = loading || googleLoading;
+
+  if (mode === 'forgot') {
+    const stepIndex = forgotStep === 'email' ? 1 : forgotStep === 'otp' ? 2 : 3;
+    return (
+      <div className="auth-form">
+        <div className="auth-step-header">
+          <div className="auth-step-pills" aria-label="Password recovery progress">
+            <span className={`auth-step-pill ${stepIndex >= 1 ? 'active' : ''}`}>1. Email</span>
+            <span className={`auth-step-pill ${stepIndex >= 2 ? 'active' : ''}`}>2. OTP</span>
+            <span className={`auth-step-pill ${stepIndex >= 3 ? 'active' : ''}`}>3. Password</span>
+          </div>
+          <h3>
+            {forgotStep === 'email'
+              ? 'Recover Password'
+              : forgotStep === 'otp'
+              ? 'Enter Verification OTP'
+              : 'Create New Password'}
+          </h3>
+          <p>
+            {forgotStep === 'email'
+              ? 'Enter your registered email ID to receive a 6-digit verification code.'
+              : forgotStep === 'otp'
+              ? `We sent a 6-digit code to ${email.trim()}. It expires in 10 minutes.`
+              : 'Set a strong new password (at least 8 characters) for your account.'}
+          </p>
+        </div>
+
+        {forgotStep === 'email' && (
+          <form onSubmit={handleSendOtp}>
+            <div className="form-group">
+              <label htmlFor="forgot-email">Registered Email ID</label>
+              <div className="auth-input-wrap">
+                <span className="auth-input-icon"><MailIcon /></span>
+                <input
+                  id="forgot-email"
+                  type="email"
+                  required
+                  placeholder="name@example.com"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  disabled={loading}
+                  autoComplete="email"
+                />
+              </div>
+            </div>
+            <button type="submit" className="btn-auth-submit" disabled={loading}>
+              {loading ? 'Sending OTP...' : 'Send Verification OTP'}
+            </button>
+          </form>
+        )}
+
+        {forgotStep === 'otp' && (
+          <form onSubmit={handleVerifyOtp}>
+            <div className="form-group">
+              <div className="auth-label-row">
+                <label htmlFor="forgot-otp">6-Digit OTP</label>
+                <button
+                  type="button"
+                  className="auth-forgot-link"
+                  onClick={() => setForgotStep('email')}
+                  disabled={loading}
+                >
+                  Change email
+                </button>
+              </div>
+              <div className="auth-input-wrap">
+                <span className="auth-input-icon"><KeyIcon /></span>
+                <input
+                  id="forgot-otp"
+                  className="auth-otp-input"
+                  type="text"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  maxLength={6}
+                  required
+                  placeholder="000000"
+                  value={otp}
+                  onChange={(e) => setOtp(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                  disabled={loading}
+                />
+              </div>
+            </div>
+            <button type="submit" className="btn-auth-submit" disabled={loading || otp.length !== 6}>
+              {loading ? 'Verifying OTP...' : 'Verify OTP'}
+            </button>
+            <div className="auth-otp-actions">
+              <button
+                type="button"
+                className="auth-forgot-link"
+                onClick={() => handleSendOtp()}
+                disabled={loading || resendCooldown > 0}
+              >
+                {resendCooldown > 0 ? `Resend OTP in ${resendCooldown}s` : 'Resend OTP'}
+              </button>
+            </div>
+          </form>
+        )}
+
+        {forgotStep === 'reset' && (
+          <form onSubmit={handleResetPassword}>
+            <div className="form-group">
+              <label htmlFor="forgot-new-password">New Password</label>
+              <div className="auth-input-wrap">
+                <span className="auth-input-icon"><LockIcon /></span>
+                <input
+                  id="forgot-new-password"
+                  type={showNewPassword ? 'text' : 'password'}
+                  required
+                  minLength={8}
+                  placeholder="Minimum 8 characters"
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  disabled={loading}
+                  autoComplete="new-password"
+                />
+                <button
+                  type="button"
+                  className="auth-input-toggle"
+                  onClick={() => setShowNewPassword((prev) => !prev)}
+                  aria-label={showNewPassword ? 'Hide password' : 'Show password'}
+                  tabIndex={-1}
+                >
+                  <EyeIcon open={showNewPassword} />
+                </button>
+              </div>
+            </div>
+
+            <div className="form-group">
+              <label htmlFor="forgot-confirm-password">Confirm New Password</label>
+              <div className="auth-input-wrap">
+                <span className="auth-input-icon"><LockIcon /></span>
+                <input
+                  id="forgot-confirm-password"
+                  type={showConfirmPassword ? 'text' : 'password'}
+                  required
+                  minLength={8}
+                  placeholder="Re-enter new password"
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  disabled={loading}
+                  autoComplete="new-password"
+                />
+                <button
+                  type="button"
+                  className="auth-input-toggle"
+                  onClick={() => setShowConfirmPassword((prev) => !prev)}
+                  aria-label={showConfirmPassword ? 'Hide password' : 'Show password'}
+                  tabIndex={-1}
+                >
+                  <EyeIcon open={showConfirmPassword} />
+                </button>
+              </div>
+            </div>
+
+            <button type="submit" className="btn-auth-submit" disabled={loading}>
+              {loading ? 'Updating Password...' : 'Save New Password'}
+            </button>
+          </form>
+        )}
+
+        <button type="button" className="auth-back-link" onClick={backToSignIn} disabled={loading}>
+          <ArrowLeftIcon />
+          <span>Back to Sign In</span>
+        </button>
+      </div>
+    );
+  }
 
   return (
     <div className="auth-form">
@@ -231,7 +533,17 @@ const Login = ({ onLoginSuccess, showNotification }) => {
         </div>
 
         <div className="form-group">
-          <label htmlFor="auth-password">Password</label>
+          <div className="auth-label-row">
+            <label htmlFor="auth-password">Password</label>
+            <button
+              type="button"
+              className="auth-forgot-link"
+              onClick={openForgotPassword}
+              disabled={isBusy}
+            >
+              Forgot password?
+            </button>
+          </div>
           <div className="auth-input-wrap">
             <span className="auth-input-icon"><LockIcon /></span>
             <input
@@ -275,11 +587,11 @@ const Login = ({ onLoginSuccess, showNotification }) => {
       <button
         type="button"
         className="btn-gmail-auth"
-        onClick={handleGmailLogin}
+        onClick={handleGoogleLogin}
         disabled={isBusy}
       >
-        <GmailIcon />
-        <span>{googleLoading ? 'Connecting to Gmail...' : 'Continue with Gmail'}</span>
+        <GoogleIcon />
+        <span>{googleLoading ? 'Connecting to Google...' : 'Continue with Google'}</span>
       </button>
     </div>
   );

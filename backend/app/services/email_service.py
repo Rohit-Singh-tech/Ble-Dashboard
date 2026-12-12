@@ -53,3 +53,26 @@ def send_password_reset_email(to_email: str, username: str, token: str) -> bool:
         f'<p><a href="{reset_url}">Reset Password</a></p>'
     )
     return _send_ses_email(to_email, subject, html_body, text_body)
+
+
+def send_password_reset_otp_email(to_email: str, username: str, otp: str) -> bool:
+    """Send a 6-digit password reset OTP email that expires in 10 minutes."""
+    subject = "Your BLE Sense password reset OTP"
+    text_body = (
+        f"Hi {username},\n\n"
+        f"Your one-time verification code (OTP) to reset your BLE Sense password is: {otp}\n\n"
+        f"This code expires in 10 minutes. If you did not request a password reset, please ignore this email.\n"
+    )
+    html_body = (
+        f'<div style="font-family:Inter,Arial,sans-serif;max-width:480px;margin:0 auto;padding:24px;'
+        f'background:#0f172a;color:#e2e8f0;border-radius:12px;border:1px solid #1e293b;">'
+        f'<h2 style="margin:0 0 12px;color:#ffffff;font-size:20px;">BLE Sense Password Reset</h2>'
+        f'<p style="margin:0 0 16px;color:#cbd5e1;">Hi <strong>{username}</strong>,</p>'
+        f'<p style="margin:0 0 16px;color:#cbd5e1;">Use the 6-digit verification code below to reset your password:</p>'
+        f'<div style="text-align:center;margin:20px 0;padding:16px;background:#1e293b;border-radius:10px;'
+        f'letter-spacing:8px;font-size:28px;font-weight:700;color:#2dd4bf;">{otp}</div>'
+        f'<p style="margin:0 0 8px;font-size:13px;color:#94a3b8;">This OTP is valid for 10 minutes.</p>'
+        f'<p style="margin:0;font-size:13px;color:#94a3b8;">If you did not request this, you can safely ignore this email.</p>'
+        f'</div>'
+    )
+    return _send_ses_email(to_email, subject, html_body, text_body)

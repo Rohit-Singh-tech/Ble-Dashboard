@@ -1,5 +1,8 @@
 from datetime import datetime, timezone
+import hashlib
 import json
+import secrets
+import time
 from typing import Optional
 import urllib.error
 import urllib.parse
@@ -18,6 +21,7 @@ from app.schemas.auth import (
     UserLogin,
     UserOut,
     UserRegister,
+    VerifyResetOtpRequest,
 )
 from app.security import (
     create_access_token,
@@ -25,7 +29,19 @@ from app.security import (
     get_password_hash,
     verify_password,
 )
-from app.services.email_service import send_password_reset_email, send_verification_email
+from app.services.email_service import (
+    send_password_reset_otp_email,
+    send_verification_email,
+)
+
+OTP_TTL_SECONDS = 600
+OTP_MAX_ATTEMPTS = 5
+
+
+def _hash_otp(email: str, otp: str) -> str:
+    """Create a salted SHA-256 digest for a password-reset OTP."""
+    raw = f"{email.strip().lower()}:{otp.strip()}:{settings.JWT_SECRET_KEY}"
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
 
@@ -233,12 +249,60 @@ def resend_verification(payload: ForgotPasswordRequest, repo: AppRepository = De
 
 @router.post("/forgot-password")
 def forgot_password(payload: ForgotPasswordRequest, repo: AppRepository = Depends(get_app_repo)):
-    user = repo.get_user_by_email(payload.email)
+    user = repo.get_user_by_email(payload.email.strip().lower())
     if user:
-        reset_token = generate_random_token()
-        repo.update_user(user["email"], {"reset_token": reset_token})
-        send_password_reset_email(user["email"], user["username"], reset_token)
-    return {"message": "If an account exists for that email, a reset link has been sent."}
+        otp = f"{secrets.randbelow(1000000):06d}"
+        repo.update_user(
+            user["email"],
+            {
+                "reset_otp_hash": _hash_otp(user["email"], otp),
+                "reset_otp_expires_at": int(time.time()) + OTP_TTL_SECONDS,
+                "reset_otp_attempts": 0,
+                "reset_token": None,
+                "reset_token_expires_at": None,
+            },
+        )
+        send_password_reset_otp_email(user["email"], user.get("username", user["email"]), otp)
+    return {"message": "If an account exists for that email, a 6-digit OTP has been sent."}
+
+
+@router.post("/verify-reset-otp")
+def verify_reset_otp(payload: VerifyResetOtpRequest, repo: AppRepository = Depends(get_app_repo)):
+    otp = payload.otp.strip()
+    if not otp.isdigit() or len(otp) != 6:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="OTP must be a 6-digit code")
+
+    user = repo.get_user_by_email(payload.email.strip().lower())
+    if not user or not user.get("reset_otp_hash"):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid or expired OTP")
+
+    expires_at = int(user.get("reset_otp_expires_at") or 0)
+    if int(time.time()) > expires_at:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="OTP has expired. Please request a new OTP.")
+
+    attempts = int(user.get("reset_otp_attempts") or 0)
+    if attempts >= OTP_MAX_ATTEMPTS:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Too many invalid OTP attempts. Please request a new OTP.",
+        )
+
+    if not secrets.compare_digest(user["reset_otp_hash"], _hash_otp(user["email"], otp)):
+        repo.update_user(user["email"], {"reset_otp_attempts": attempts + 1})
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid OTP code")
+
+    reset_token = generate_random_token()
+    repo.update_user(
+        user["email"],
+        {
+            "reset_token": reset_token,
+            "reset_token_expires_at": int(time.time()) + OTP_TTL_SECONDS,
+            "reset_otp_hash": None,
+            "reset_otp_expires_at": None,
+            "reset_otp_attempts": 0,
+        },
+    )
+    return {"verified": True, "reset_token": reset_token, "message": "OTP verified successfully."}
 
 
 @router.post("/reset-password")
@@ -246,8 +310,23 @@ def reset_password(payload: ResetPasswordRequest, repo: AppRepository = Depends(
     user = repo.get_user_by_token("reset_token", payload.token)
     if not user:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid or expired reset token")
+    token_expires_at = user.get("reset_token_expires_at")
+    if token_expires_at is not None and int(time.time()) > int(token_expires_at):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Reset session has expired. Please verify a new OTP.",
+        )
     repo.update_user(
         user["email"],
-        {"hashed_password": get_password_hash(payload.new_password), "reset_token": None},
+        {
+            "hashed_password": get_password_hash(payload.new_password),
+            "reset_token": None,
+            "reset_token_expires_at": None,
+            "reset_otp_hash": None,
+            "reset_otp_expires_at": None,
+            "reset_otp_attempts": 0,
+            "is_active": True,
+            "is_verified": True,
+        },
     )
     return {"message": "Password reset successfully."}
