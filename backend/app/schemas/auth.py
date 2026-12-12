@@ -50,6 +50,10 @@ class VerifyResetOtpRequest(BaseModel):
     otp: str = Field(..., min_length=6, max_length=6)
 
 
+class VerifySignupOtpRequest(VerifyResetOtpRequest):
+    pass
+
+
 class ResetPasswordRequest(BaseModel):
     token: str
     new_password: str = Field(..., min_length=8)

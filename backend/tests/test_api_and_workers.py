@@ -466,3 +466,73 @@ def test_forgot_password_otp_recovery_flow(aws_fakes, monkeypatch):
     )
     assert new_login.status_code == 200
     assert new_login.json()["access_token"]
+
+
+def test_signup_requires_otp_verification_before_creating_user(aws_fakes, monkeypatch):
+    from app.routers import auth as auth_router
+    from app.repositories.app_repo import AppRepository
+
+    client = TestClient(app)
+    repo = AppRepository(aws_fakes["app_table"])
+
+    sent_otps = []
+    monkeypatch.setattr(
+        auth_router,
+        "send_signup_otp_email",
+        lambda to_email, username, otp: sent_otps.append((to_email, username, otp)) or True,
+    )
+
+    send_res = client.post(
+        "/api/auth/register/send-otp",
+        json={"username": "New Operator", "email": "newsignup@example.com", "password": "SignupPass123!"},
+    )
+    assert send_res.status_code == 200
+    assert len(sent_otps) == 1
+    otp_code = sent_otps[0][2]
+    assert len(otp_code) == 6
+    assert otp_code.isdigit()
+
+    # User must NOT exist before OTP verification
+    assert repo.get_user_by_email("newsignup@example.com") is None
+    pre_login = client.post(
+        "/api/auth/login",
+        json={"identifier": "newsignup@example.com", "password": "SignupPass123!"},
+    )
+    assert pre_login.status_code == 401
+
+    # Wrong OTP fails and still does not create the user
+    wrong_otp = "111111" if otp_code != "111111" else "222222"
+    bad_verify = client.post(
+        "/api/auth/register/verify-otp",
+        json={"email": "newsignup@example.com", "otp": wrong_otp},
+    )
+    assert bad_verify.status_code == 400
+    assert repo.get_user_by_email("newsignup@example.com") is None
+
+    # Correct OTP verifies and creates the normal user + returns JWT
+    ok_verify = client.post(
+        "/api/auth/register/verify-otp",
+        json={"email": "newsignup@example.com", "otp": otp_code},
+    )
+    assert ok_verify.status_code == 201
+    verify_body = ok_verify.json()
+    assert verify_body["user"]["email"] == "newsignup@example.com"
+    assert verify_body["user"]["is_active"] is True
+    assert verify_body["user"]["is_verified"] is True
+    assert verify_body["user"]["is_superuser"] is False
+
+    created_user = repo.get_user_by_email("newsignup@example.com")
+    assert created_user is not None
+    assert repo.get_pending_signup("newsignup@example.com") is None
+
+    user_headers = {"Authorization": f"Bearer {verify_body['access_token']}"}
+    assert client.get("/api/users/me", headers=user_headers).status_code == 200
+    assert client.get("/api/users/", headers=user_headers).status_code == 403
+
+    # Subsequent password login succeeds
+    post_login = client.post(
+        "/api/auth/login",
+        json={"identifier": "newsignup@example.com", "password": "SignupPass123!"},
+    )
+    assert post_login.status_code == 200
+    assert post_login.json()["access_token"]

@@ -3,7 +3,7 @@ import hashlib
 import json
 import secrets
 import time
-from typing import Optional
+from typing import Any, Optional
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -22,6 +22,7 @@ from app.schemas.auth import (
     UserOut,
     UserRegister,
     VerifyResetOtpRequest,
+    VerifySignupOtpRequest,
 )
 from app.security import (
     create_access_token,
@@ -31,6 +32,7 @@ from app.security import (
 )
 from app.services.email_service import (
     send_password_reset_otp_email,
+    send_signup_otp_email,
     send_verification_email,
 )
 
@@ -39,9 +41,40 @@ OTP_MAX_ATTEMPTS = 5
 
 
 def _hash_otp(email: str, otp: str) -> str:
-    """Create a salted SHA-256 digest for a password-reset OTP."""
+    """Create a salted SHA-256 digest for an email verification OTP."""
     raw = f"{email.strip().lower()}:{otp.strip()}:{settings.JWT_SECRET_KEY}"
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def _validate_otp_attempt(
+    email: str,
+    otp_input: str,
+    expected_hash: Optional[str],
+    expires_at: Any,
+    attempts: Any,
+    on_invalid,
+) -> None:
+    """Validate a 6-digit OTP against expiration, max attempts, and stored digest."""
+    otp = otp_input.strip()
+    if not otp.isdigit() or len(otp) != 6:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="OTP must be a 6-digit code")
+
+    if not expected_hash:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid or expired OTP")
+
+    if int(time.time()) > int(expires_at or 0):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="OTP has expired. Please request a new OTP.")
+
+    attempt_count = int(attempts or 0)
+    if attempt_count >= OTP_MAX_ATTEMPTS:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Too many invalid OTP attempts. Please request a new OTP.",
+        )
+
+    if not secrets.compare_digest(expected_hash, _hash_otp(email, otp)):
+        on_invalid(attempt_count + 1)
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid OTP code")
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
 
@@ -150,6 +183,78 @@ def register(payload: UserRegister, repo: AppRepository = Depends(get_app_repo))
         auth_provider="local",
     )
     return _to_user_out(user)
+
+
+@router.post("/register/send-otp")
+def send_signup_otp(payload: UserRegister, repo: AppRepository = Depends(get_app_repo)):
+    """Send a 6-digit OTP to verify email before creating a new user record."""
+    email = payload.email.strip().lower()
+    if repo.get_user_by_email(email):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Email already registered")
+
+    explicit_username = (payload.username or "").strip()
+    if explicit_username and repo.get_user_by_identifier(explicit_username):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Username already taken")
+
+    desired_username = explicit_username or email.split("@")[0][:44]
+    otp = f"{secrets.randbelow(1000000):06d}"
+    repo.save_pending_signup(
+        email=email,
+        username=desired_username,
+        has_explicit_username=bool(explicit_username),
+        hashed_password=get_password_hash(payload.password),
+        otp_hash=_hash_otp(email, otp),
+        expires_at=int(time.time()) + OTP_TTL_SECONDS,
+    )
+    send_signup_otp_email(email, desired_username, otp)
+    return {"message": f"Verification OTP sent to {email}.", "email": email}
+
+
+@router.post("/register/verify-otp", response_model=Token, status_code=status.HTTP_201_CREATED)
+def verify_signup_otp(payload: VerifySignupOtpRequest, repo: AppRepository = Depends(get_app_repo)):
+    """Verify the signup OTP and create the new user account only after OTP validation succeeds."""
+    email = payload.email.strip().lower()
+    if repo.get_user_by_email(email):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Email already registered")
+
+    pending = repo.get_pending_signup(email)
+    if not pending:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="No pending signup found for this email. Please submit the sign-up form again.",
+        )
+
+    _validate_otp_attempt(
+        email=email,
+        otp_input=payload.otp,
+        expected_hash=pending.get("otp_hash"),
+        expires_at=pending.get("expires_at"),
+        attempts=pending.get("attempts"),
+        on_invalid=lambda next_count: repo.increment_pending_signup_attempts(email, next_count),
+    )
+
+    desired_username = pending.get("username") or email.split("@")[0]
+    if pending.get("has_explicit_username"):
+        if repo.get_user_by_identifier(desired_username):
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Username already taken")
+        username = desired_username
+    else:
+        username = _derive_unique_username(repo, desired_username, email)
+
+    user = repo.create_user(
+        username=username,
+        email=email,
+        password="",
+        hashed_password=pending["hashed_password"],
+        is_active=True,
+        is_verified=True,
+        is_superuser=False,
+        verification_token=None,
+        auth_provider="local",
+    )
+    repo.delete_pending_signup(email)
+    access_token = create_access_token(data={"sub": user["email"]})
+    return Token(access_token=access_token, user=_to_user_out(user))
 
 
 @router.post("/google", response_model=Token)
@@ -268,28 +373,19 @@ def forgot_password(payload: ForgotPasswordRequest, repo: AppRepository = Depend
 
 @router.post("/verify-reset-otp")
 def verify_reset_otp(payload: VerifyResetOtpRequest, repo: AppRepository = Depends(get_app_repo)):
-    otp = payload.otp.strip()
-    if not otp.isdigit() or len(otp) != 6:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="OTP must be a 6-digit code")
-
-    user = repo.get_user_by_email(payload.email.strip().lower())
-    if not user or not user.get("reset_otp_hash"):
+    email = payload.email.strip().lower()
+    user = repo.get_user_by_email(email)
+    if not user:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid or expired OTP")
 
-    expires_at = int(user.get("reset_otp_expires_at") or 0)
-    if int(time.time()) > expires_at:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="OTP has expired. Please request a new OTP.")
-
-    attempts = int(user.get("reset_otp_attempts") or 0)
-    if attempts >= OTP_MAX_ATTEMPTS:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Too many invalid OTP attempts. Please request a new OTP.",
-        )
-
-    if not secrets.compare_digest(user["reset_otp_hash"], _hash_otp(user["email"], otp)):
-        repo.update_user(user["email"], {"reset_otp_attempts": attempts + 1})
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid OTP code")
+    _validate_otp_attempt(
+        email=user["email"],
+        otp_input=payload.otp,
+        expected_hash=user.get("reset_otp_hash"),
+        expires_at=user.get("reset_otp_expires_at"),
+        attempts=user.get("reset_otp_attempts"),
+        on_invalid=lambda next_count: repo.update_user(user["email"], {"reset_otp_attempts": next_count}),
+    )
 
     reset_token = generate_random_token()
     repo.update_user(

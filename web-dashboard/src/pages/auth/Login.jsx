@@ -74,7 +74,9 @@ const GoogleIcon = () => (
 
 const Login = ({ onLoginSuccess, showNotification }) => {
   const [mode, setMode] = useState('signin'); // 'signin' | 'signup' | 'forgot'
+  const [signupStep, setSignupStep] = useState('form'); // 'form' | 'otp'
   const [forgotStep, setForgotStep] = useState('email'); // 'email' | 'otp' | 'reset'
+  const [inputsUnlocked, setInputsUnlocked] = useState(false);
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -115,6 +117,19 @@ const Login = ({ onLoginSuccess, showNotification }) => {
     return () => clearInterval(timer);
   }, [resendCooldown]);
 
+  const switchMode = (nextMode) => {
+    setMode(nextMode);
+    setSignupStep('form');
+    setForgotStep('email');
+    setInputsUnlocked(false);
+    setName('');
+    setEmail('');
+    setPassword('');
+    setOtp('');
+    setResetToken('');
+    setShowPassword(false);
+  };
+
   const openForgotPassword = () => {
     setMode('forgot');
     setForgotStep('email');
@@ -126,11 +141,75 @@ const Login = ({ onLoginSuccess, showNotification }) => {
 
   const backToSignIn = () => {
     setMode('signin');
+    setSignupStep('form');
     setForgotStep('email');
+    setInputsUnlocked(false);
+    setPassword('');
     setOtp('');
     setResetToken('');
     setNewPassword('');
     setConfirmPassword('');
+    setShowPassword(false);
+  };
+
+  const handleSendSignupOtp = async (e) => {
+    if (e) e.preventDefault();
+    const trimmedEmail = email.trim();
+    if (!trimmedEmail || !password) return;
+    if (password.length < 8) {
+      showNotification('error', 'Password must be at least 8 characters.');
+      return;
+    }
+
+    setLoading(true);
+    try {
+      const res = await api.post('/api/auth/register/send-otp', {
+        username: name.trim() || undefined,
+        email: trimmedEmail,
+        password,
+      });
+      setSignupStep('otp');
+      setOtp('');
+      setResendCooldown(30);
+      showNotification(
+        'success',
+        res.data?.message || `Verification OTP sent to ${trimmedEmail}.`
+      );
+    } catch (error) {
+      showNotification(
+        'error',
+        error.response?.data?.detail || 'Could not send verification OTP. Please try again.'
+      );
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleVerifySignupOtp = async (e) => {
+    e.preventDefault();
+    const trimmedEmail = email.trim();
+    const cleanedOtp = otp.trim();
+    if (!trimmedEmail || cleanedOtp.length !== 6) {
+      showNotification('error', 'Please enter the 6-digit OTP sent to your email.');
+      return;
+    }
+
+    setLoading(true);
+    try {
+      const res = await api.post('/api/auth/register/verify-otp', {
+        email: trimmedEmail,
+        otp: cleanedOtp,
+      });
+      onLoginSuccess(res.data.access_token);
+      showNotification('success', 'Email verified! Account created and signed in.');
+    } catch (error) {
+      showNotification(
+        'error',
+        error.response?.data?.detail || 'Invalid or expired OTP.'
+      );
+    } finally {
+      setLoading(false);
+    }
   };
 
   const handleSendOtp = async (e) => {
@@ -210,24 +289,16 @@ const Login = ({ onLoginSuccess, showNotification }) => {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (mode === 'signup') {
+      await handleSendSignupOtp(e);
+      return;
+    }
+
     const trimmedEmail = email.trim();
     if (!trimmedEmail || !password) return;
 
     setLoading(true);
     try {
-      if (mode === 'signup') {
-        if (password.length < 8) {
-          showNotification('error', 'Password must be at least 8 characters.');
-          setLoading(false);
-          return;
-        }
-        await api.post('/api/auth/register', {
-          username: name.trim() || undefined,
-          email: trimmedEmail,
-          password,
-        });
-      }
-
       const response = await api.post('/api/auth/login', {
         identifier: trimmedEmail,
         password,
@@ -235,16 +306,9 @@ const Login = ({ onLoginSuccess, showNotification }) => {
 
       const userToken = response.data.access_token;
       onLoginSuccess(userToken);
-      showNotification(
-        'success',
-        mode === 'signup' ? 'Account created and signed in.' : 'Signed in successfully.'
-      );
+      showNotification('success', 'Signed in successfully.');
     } catch (error) {
-      const errorDetail =
-        error.response?.data?.detail ||
-        (mode === 'signup'
-          ? 'Could not create account. Please try again.'
-          : 'Invalid email or password.');
+      const errorDetail = error.response?.data?.detail || 'Invalid email or password.';
       showNotification('error', errorDetail);
     } finally {
       setLoading(false);
@@ -479,7 +543,7 @@ const Login = ({ onLoginSuccess, showNotification }) => {
           role="tab"
           aria-selected={mode === 'signin'}
           className={`auth-mode-tab ${mode === 'signin' ? 'active' : ''}`}
-          onClick={() => setMode('signin')}
+          onClick={() => switchMode('signin')}
           disabled={isBusy}
         >
           Sign In
@@ -489,96 +553,170 @@ const Login = ({ onLoginSuccess, showNotification }) => {
           role="tab"
           aria-selected={mode === 'signup'}
           className={`auth-mode-tab ${mode === 'signup' ? 'active' : ''}`}
-          onClick={() => setMode('signup')}
+          onClick={() => switchMode('signup')}
           disabled={isBusy}
         >
           Sign Up
         </button>
       </div>
 
-      <form onSubmit={handleSubmit}>
-        {mode === 'signup' && (
+      {mode === 'signup' && signupStep === 'otp' ? (
+        <form key="signup-otp-form" onSubmit={handleVerifySignupOtp} autoComplete="off">
+          <div className="auth-step-header">
+            <div className="auth-step-pills" aria-label="Account verification progress">
+              <span className="auth-step-pill active">1. Details</span>
+              <span className="auth-step-pill active">2. Verify OTP</span>
+            </div>
+            <h3>Verify Your Email</h3>
+            <p>
+              Enter the 6-digit OTP sent to {email.trim()} to create your account.
+            </p>
+          </div>
+
           <div className="form-group">
-            <label htmlFor="auth-name">Full Name</label>
-            <div className="auth-input-wrap">
-              <span className="auth-input-icon"><UserIcon /></span>
-              <input
-                id="auth-name"
-                type="text"
-                placeholder="Enter your name"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
+            <div className="auth-label-row">
+              <label htmlFor="signup-otp">6-Digit OTP</label>
+              <button
+                type="button"
+                className="auth-forgot-link"
+                onClick={() => setSignupStep('form')}
                 disabled={isBusy}
-                autoComplete="name"
+              >
+                Edit details
+              </button>
+            </div>
+            <div className="auth-input-wrap">
+              <span className="auth-input-icon"><KeyIcon /></span>
+              <input
+                id="signup-otp"
+                className="auth-otp-input"
+                type="text"
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                maxLength={6}
+                required
+                placeholder="000000"
+                value={otp}
+                onChange={(e) => setOtp(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                disabled={isBusy}
               />
             </div>
           </div>
-        )}
 
-        <div className="form-group">
-          <label htmlFor="auth-email">Email ID</label>
-          <div className="auth-input-wrap">
-            <span className="auth-input-icon"><MailIcon /></span>
-            <input
-              id="auth-email"
-              type="email"
-              required
-              placeholder="name@example.com"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              disabled={isBusy}
-              autoComplete="email"
-            />
-          </div>
-        </div>
+          <button type="submit" className="btn-auth-submit" disabled={isBusy || otp.length !== 6}>
+            {loading ? 'Verifying OTP...' : 'Verify OTP & Create Account'}
+          </button>
 
-        <div className="form-group">
-          <div className="auth-label-row">
-            <label htmlFor="auth-password">Password</label>
+          <div className="auth-otp-actions">
             <button
               type="button"
               className="auth-forgot-link"
-              onClick={openForgotPassword}
-              disabled={isBusy}
+              onClick={() => handleSendSignupOtp()}
+              disabled={isBusy || resendCooldown > 0}
             >
-              Forgot password?
+              {resendCooldown > 0 ? `Resend OTP in ${resendCooldown}s` : 'Resend OTP'}
             </button>
           </div>
-          <div className="auth-input-wrap">
-            <span className="auth-input-icon"><LockIcon /></span>
-            <input
-              id="auth-password"
-              type={showPassword ? 'text' : 'password'}
-              required
-              minLength={mode === 'signup' ? 8 : undefined}
-              placeholder={mode === 'signup' ? 'Minimum 8 characters' : 'Enter your password'}
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              disabled={isBusy}
-              autoComplete={mode === 'signup' ? 'new-password' : 'current-password'}
-            />
-            <button
-              type="button"
-              className="auth-input-toggle"
-              onClick={() => setShowPassword((prev) => !prev)}
-              aria-label={showPassword ? 'Hide password' : 'Show password'}
-              tabIndex={-1}
-            >
-              <EyeIcon open={showPassword} />
-            </button>
-          </div>
-        </div>
+        </form>
+      ) : (
+        <form key={`${mode}-form`} onSubmit={handleSubmit} autoComplete="off">
+          {mode === 'signup' && (
+            <div className="form-group">
+              <label htmlFor="signup-name">Full Name</label>
+              <div className="auth-input-wrap">
+                <span className="auth-input-icon"><UserIcon /></span>
+                <input
+                  id="signup-name"
+                  name="signup_full_name"
+                  type="text"
+                  placeholder="Enter your name"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  disabled={isBusy}
+                  readOnly={!inputsUnlocked}
+                  onFocus={() => setInputsUnlocked(true)}
+                  onPointerDown={() => setInputsUnlocked(true)}
+                  autoComplete="off"
+                />
+              </div>
+            </div>
+          )}
 
-        <button type="submit" className="btn-auth-submit" disabled={isBusy}>
-          {loading
-            ? mode === 'signup'
-              ? 'Creating Account...'
-              : 'Signing In...'
-            : mode === 'signup'
-            ? 'Create Account'
-            : 'Sign In'}
-        </button>
-      </form>
+          <div className="form-group">
+            <label htmlFor={`${mode}-email`}>Email ID</label>
+            <div className="auth-input-wrap">
+              <span className="auth-input-icon"><MailIcon /></span>
+              <input
+                id={`${mode}-email`}
+                name={`${mode}_email_address`}
+                type="email"
+                required
+                placeholder="name@example.com"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                disabled={isBusy}
+                readOnly={!inputsUnlocked}
+                onFocus={() => setInputsUnlocked(true)}
+                onPointerDown={() => setInputsUnlocked(true)}
+                autoComplete="off"
+              />
+            </div>
+          </div>
+
+          <div className="form-group">
+            <div className="auth-label-row">
+              <label htmlFor={`${mode}-password`}>Password</label>
+              {mode === 'signin' && (
+                <button
+                  type="button"
+                  className="auth-forgot-link"
+                  onClick={openForgotPassword}
+                  disabled={isBusy}
+                >
+                  Forgot password?
+                </button>
+              )}
+            </div>
+            <div className="auth-input-wrap">
+              <span className="auth-input-icon"><LockIcon /></span>
+              <input
+                id={`${mode}-password`}
+                name={`${mode}_account_secret`}
+                type={showPassword ? 'text' : 'password'}
+                required
+                minLength={mode === 'signup' ? 8 : undefined}
+                placeholder={mode === 'signup' ? 'Minimum 8 characters' : 'Enter your password'}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                disabled={isBusy}
+                readOnly={!inputsUnlocked}
+                onFocus={() => setInputsUnlocked(true)}
+                onPointerDown={() => setInputsUnlocked(true)}
+                autoComplete={mode === 'signup' ? 'new-password' : 'off'}
+              />
+              <button
+                type="button"
+                className="auth-input-toggle"
+                onClick={() => setShowPassword((prev) => !prev)}
+                aria-label={showPassword ? 'Hide password' : 'Show password'}
+                tabIndex={-1}
+              >
+                <EyeIcon open={showPassword} />
+              </button>
+            </div>
+          </div>
+
+          <button type="submit" className="btn-auth-submit" disabled={isBusy}>
+            {loading
+              ? mode === 'signup'
+                ? 'Sending OTP...'
+                : 'Signing In...'
+              : mode === 'signup'
+              ? 'Create Account'
+              : 'Sign In'}
+          </button>
+        </form>
+      )}
 
       <div className="auth-divider">
         <span>or continue with</span>

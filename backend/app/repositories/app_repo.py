@@ -68,6 +68,7 @@ class AppRepository:
         is_superuser: bool = False,
         verification_token: Optional[str] = None,
         auth_provider: str = "local",
+        hashed_password: Optional[str] = None,
     ) -> Dict[str, Any]:
         user_id = str(uuid.uuid4())
         now = _now_iso()
@@ -79,7 +80,7 @@ class AppRepository:
             "user_id": user_id,
             "username": username,
             "email": email.lower(),
-            "hashed_password": get_password_hash(password),
+            "hashed_password": hashed_password or get_password_hash(password),
             "is_active": is_active,
             "is_verified": is_verified,
             "is_superuser": is_superuser,
@@ -94,6 +95,49 @@ class AppRepository:
             ConditionExpression="attribute_not_exists(PK)",
         )
         return item
+
+    def save_pending_signup(
+        self,
+        email: str,
+        username: str,
+        has_explicit_username: bool,
+        hashed_password: str,
+        otp_hash: str,
+        expires_at: int,
+    ) -> Dict[str, Any]:
+        """Store a pending registration OTP challenge without creating a user profile."""
+        item = {
+            "PK": f"SIGNUP_OTP#{email.lower()}",
+            "SK": "PENDING",
+            "email": email.lower(),
+            "username": username,
+            "has_explicit_username": has_explicit_username,
+            "hashed_password": hashed_password,
+            "otp_hash": otp_hash,
+            "expires_at": expires_at,
+            "attempts": 0,
+            "created_at": _now_iso(),
+        }
+        self.table.put_item(Item=item)
+        return item
+
+    def get_pending_signup(self, email: str) -> Optional[Dict[str, Any]]:
+        """Fetch an unverified pending signup challenge by email."""
+        res = self.table.get_item(Key={"PK": f"SIGNUP_OTP#{email.lower()}", "SK": "PENDING"})
+        return res.get("Item")
+
+    def increment_pending_signup_attempts(self, email: str, attempts: int) -> None:
+        """Record an invalid signup OTP attempt count."""
+        self.table.update_item(
+            Key={"PK": f"SIGNUP_OTP#{email.lower()}", "SK": "PENDING"},
+            UpdateExpression="SET #a = :v",
+            ExpressionAttributeNames={"#a": "attempts"},
+            ExpressionAttributeValues={":v": attempts},
+        )
+
+    def delete_pending_signup(self, email: str) -> None:
+        """Delete a completed or stale pending signup challenge."""
+        self.table.delete_item(Key={"PK": f"SIGNUP_OTP#{email.lower()}", "SK": "PENDING"})
 
     def update_user(self, email: str, updates: Dict[str, Any]) -> Dict[str, Any]:
         updates = {**updates, "updated_at": _now_iso()}
