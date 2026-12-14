@@ -1,4 +1,6 @@
 from email.message import EmailMessage
+from email.utils import formatdate, make_msgid
+import html
 import logging
 import smtplib
 from botocore.exceptions import ClientError
@@ -15,10 +17,14 @@ def _send_smtp_email(to_email: str, subject: str, html_body: str, text_body: str
     if not smtp_user or smtp_user == "noreply@example.com" or not smtp_password:
         return False
 
+    sender_domain = smtp_user.split("@", 1)[1] if "@" in smtp_user else "gmail.com"
     msg = EmailMessage()
     msg["Subject"] = subject
-    msg["From"] = f"BLE Sense <{smtp_user}>"
+    msg["From"] = smtp_user if smtp_user.lower().endswith("@gmail.com") else f"BLE Sense <{smtp_user}>"
     msg["To"] = to_email
+    msg["Reply-To"] = smtp_user
+    msg["Date"] = formatdate(localtime=False)
+    msg["Message-ID"] = make_msgid(domain=sender_domain)
     msg.set_content(text_body)
     msg.add_alternative(html_body, subtype="html")
 
@@ -100,22 +106,26 @@ def _send_otp_email(
     intro: str,
     ignore_note: str,
 ) -> bool:
-    """Send a styled 6-digit OTP transactional email valid for 10 minutes."""
+    """Send a clean 6-digit OTP transactional email valid for 10 minutes."""
+    safe_user = html.escape(username)
     text_body = (
         f"Hi {username},\n\n"
         f"{intro} {otp}\n\n"
-        f"This code expires in 10 minutes. {ignore_note}\n"
+        f"This code expires in 10 minutes.\n"
+        f"{ignore_note}\n\n"
+        f"- BLE Sense Telemetry Team\n"
     )
     html_body = (
-        f'<div style="font-family:Inter,Arial,sans-serif;max-width:480px;margin:0 auto;padding:24px;'
-        f'background:#0f172a;color:#e2e8f0;border-radius:12px;border:1px solid #1e293b;">'
-        f'<h2 style="margin:0 0 12px;color:#ffffff;font-size:20px;">{heading}</h2>'
-        f'<p style="margin:0 0 16px;color:#cbd5e1;">Hi <strong>{username}</strong>,</p>'
-        f'<p style="margin:0 0 16px;color:#cbd5e1;">{intro}</p>'
-        f'<div style="text-align:center;margin:20px 0;padding:16px;background:#1e293b;border-radius:10px;'
-        f'letter-spacing:8px;font-size:28px;font-weight:700;color:#2dd4bf;">{otp}</div>'
-        f'<p style="margin:0 0 8px;font-size:13px;color:#94a3b8;">This OTP is valid for 10 minutes.</p>'
-        f'<p style="margin:0;font-size:13px;color:#94a3b8;">{ignore_note}</p>'
+        f'<div style="font-family:Arial,Helvetica,sans-serif;max-width:520px;margin:0 auto;padding:24px;'
+        f'background:#ffffff;color:#1e293b;border-radius:8px;border:1px solid #e2e8f0;">'
+        f'<h2 style="margin:0 0 12px;color:#0f172a;font-size:18px;">{html.escape(heading)}</h2>'
+        f'<p style="margin:0 0 12px;font-size:14px;line-height:1.5;">Hi {safe_user},</p>'
+        f'<p style="margin:0 0 16px;font-size:14px;line-height:1.5;">{html.escape(intro)}</p>'
+        f'<div style="text-align:center;margin:18px 0;padding:14px;background:#f8fafc;border-radius:6px;'
+        f'border:1px solid #cbd5e1;letter-spacing:6px;font-size:24px;font-weight:700;color:#0f172a;">{html.escape(otp)}</div>'
+        f'<p style="margin:0 0 8px;font-size:13px;color:#475569;">This verification code expires in 10 minutes.</p>'
+        f'<p style="margin:0 0 14px;font-size:13px;color:#475569;">{html.escape(ignore_note)}</p>'
+        f'<p style="margin:0;font-size:12px;color:#64748b;">BLE Sense Telemetry Hub</p>'
         f'</div>'
     )
     return _send_ses_email(to_email, subject, html_body, text_body)
@@ -127,10 +137,10 @@ def send_password_reset_otp_email(to_email: str, username: str, otp: str) -> boo
         to_email=to_email,
         username=username,
         otp=otp,
-        subject="Your BLE Sense password reset OTP",
-        heading="BLE Sense Password Reset",
-        intro="Use the 6-digit verification code below to reset your password:",
-        ignore_note="If you did not request a password reset, you can safely ignore this email.",
+        subject="Your BLE Sense password reset code",
+        heading="Password Reset Verification",
+        intro="Use the 6-digit verification code below to reset your BLE Sense password:",
+        ignore_note="If you did not request a password reset, you can ignore this email.",
     )
 
 
@@ -140,8 +150,8 @@ def send_signup_otp_email(to_email: str, username: str, otp: str) -> bool:
         to_email=to_email,
         username=username,
         otp=otp,
-        subject="Verify your BLE Sense account (OTP)",
-        heading="Verify Your BLE Sense Email",
-        intro="Use the 6-digit verification code below to finish creating your account:",
-        ignore_note="If you did not try to create an account, you can safely ignore this email.",
+        subject="Your BLE Sense verification code",
+        heading="Verify Your Email Address",
+        intro="Use the 6-digit verification code below to finish creating your BLE Sense account:",
+        ignore_note="If you did not request this signup, you can ignore this email.",
     )

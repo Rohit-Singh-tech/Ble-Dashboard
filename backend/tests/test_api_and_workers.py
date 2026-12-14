@@ -592,7 +592,7 @@ def test_smtp_email_sender_uses_app_password_and_starttls(monkeypatch):
             sent_calls.append(("login", user, password))
 
         def send_message(self, msg):
-            sent_calls.append(("send_message", msg["From"], msg["To"], msg["Subject"]))
+            sent_calls.append(("send_message", msg["From"], msg["To"], msg["Subject"], bool(msg["Message-ID"]), bool(msg["Date"])))
 
     monkeypatch.setattr(email_service.smtplib, "SMTP", FakeSMTP)
     monkeypatch.setattr(settings, "ENVIRONMENT", "dev")
@@ -607,7 +607,9 @@ def test_smtp_email_sender_uses_app_password_and_starttls(monkeypatch):
     assert ("login", "awadhropar@gmail.com", "abcdefghijklmnop") in sent_calls
     assert (
         "send_message",
-        "BLE Sense <awadhropar@gmail.com>",
+        "awadhropar@gmail.com",
         "newuser@gmail.com",
-        "Verify your BLE Sense account (OTP)",
+        "Your BLE Sense verification code",
+        True,
+        True,
     ) in sent_calls
