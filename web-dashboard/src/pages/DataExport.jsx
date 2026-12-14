@@ -356,7 +356,7 @@ const DataExport = ({ theme = 'dark', deviceIdsList = [], appIdsList = [], tagRe
                 {exportType === 'packets' && <span style={{ color: 'var(--accent-teal)', fontSize: '0.8rem', fontWeight: 700 }}>✓ SELECTED</span>}
               </div>
               <p style={{ margin: 0, fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
-                Outputs 1 row per packet. Includes packet timestamp, app ID, device ID, sequence #, total packets, total 3D points, and raw hex telemetry.
+                Outputs 1 row per packet. Includes device ID, sequence #, total packets, packet timestamps, total 3D points, and raw hex telemetry.
               </p>
             </div>
 

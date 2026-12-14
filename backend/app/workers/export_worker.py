@@ -79,14 +79,12 @@ def build_csv_bytes(
         ])
     else:
         writer.writerow([
-            "App_ID",
             "Device_ID",
             "Packet_Sequence_Num",
             "Total_Packets",
             "Recorded_At_UTC",
             "Uploaded_At_UTC",
             "Points_Count",
-            "Timestamp_Source",
             "Raw_Data",
         ])
 
@@ -118,14 +116,12 @@ def build_csv_bytes(
             raw_map = _get_s3_raw_hex_map(s3_client, hdr.get("s3_raw_key"), s3_raw_cache)
             raw_data = raw_map.get((str(hdr["device_id"]), int(hdr["packet_id_num"]))) or hdr.get("raw_data") or ""
             writer.writerow([
-                hdr["app_id"],
                 hdr["device_id"],
                 hdr["packet_id_num"],
                 hdr["total_packets"],
                 hdr["recorded_at"],
                 hdr["uploaded_at"],
                 hdr["points_count"],
-                hdr.get("ts_source") or "",
                 raw_data,
             ])
 

@@ -303,9 +303,11 @@ def test_apps_listing_app_filter_and_total_counts(aws_fakes):
     csv_text = aws_fakes["s3"].objects[("blesense-data-test", exp_job["s3_key"])]["Body"].decode("utf-8")
     csv_lines = csv_text.strip().splitlines()
     assert len(csv_lines) == 3  # 1 header + 2 app-alpha packets
-    assert csv_lines[0].endswith(",Raw_Data")
+    assert csv_lines[0] == "Device_ID,Packet_Sequence_Num,Total_Packets,Recorded_At_UTC,Uploaded_At_UTC,Points_Count,Raw_Data"
+    assert "App_ID" not in csv_lines[0]
+    assert "Timestamp_Source" not in csv_lines[0]
     assert "S3_Raw_Key" not in csv_lines[0]
-    assert all(line.startswith("app-alpha,") for line in csv_lines[1:])
+    assert all(line.startswith("17,") for line in csv_lines[1:])
     assert csv_lines[1].endswith(f",{p2}")
     assert csv_lines[2].endswith(f",{p1}")
 
