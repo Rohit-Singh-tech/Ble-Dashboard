@@ -23,8 +23,12 @@ class Settings(BaseSettings):
     INGESTION_API_KEY: str = "dev-only-ingestion-api-key"
     GOOGLE_CLIENT_ID: str = ""
 
-    # Email (Amazon SES)
+    # Email (SMTP / Amazon SES)
     SES_FROM_EMAIL: str = "noreply@example.com"
+    SMTP_HOST: str = "smtp.gmail.com"
+    SMTP_PORT: int = 587
+    SMTP_USERNAME: str = ""
+    SMTP_PASSWORD: str = ""
     FRONTEND_URL: str = "http://localhost:5173"
 
     # Initial Admin Seed

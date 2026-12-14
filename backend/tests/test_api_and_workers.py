@@ -564,3 +564,50 @@ def test_otp_email_delivery_failure_returns_502_and_cleans_up(aws_fakes, monkeyp
     assert fail_forgot.status_code == 502
     updated = repo.get_user_by_email("resetfail@example.com")
     assert updated.get("reset_otp_hash") is None
+
+
+def test_smtp_email_sender_uses_app_password_and_starttls(monkeypatch):
+    from app.config import settings
+    from app.services import email_service
+
+    sent_calls = []
+
+    class FakeSMTP:
+        def __init__(self, host, port, timeout=10):
+            sent_calls.append(("init", host, port))
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            return False
+
+        def ehlo(self):
+            sent_calls.append(("ehlo",))
+
+        def starttls(self):
+            sent_calls.append(("starttls",))
+
+        def login(self, user, password):
+            sent_calls.append(("login", user, password))
+
+        def send_message(self, msg):
+            sent_calls.append(("send_message", msg["From"], msg["To"], msg["Subject"]))
+
+    monkeypatch.setattr(email_service.smtplib, "SMTP", FakeSMTP)
+    monkeypatch.setattr(settings, "ENVIRONMENT", "dev")
+    monkeypatch.setattr(settings, "SES_FROM_EMAIL", "awadhropar@gmail.com")
+    monkeypatch.setattr(settings, "SMTP_USERNAME", "")
+    monkeypatch.setattr(settings, "SMTP_PASSWORD", "abcd efgh ijkl mnop")
+
+    ok = email_service.send_signup_otp_email("newuser@gmail.com", "NewUser", "123456")
+    assert ok is True
+    assert ("init", "smtp.gmail.com", 587) in sent_calls
+    assert ("starttls",) in sent_calls
+    assert ("login", "awadhropar@gmail.com", "abcdefghijklmnop") in sent_calls
+    assert (
+        "send_message",
+        "BLE Sense <awadhropar@gmail.com>",
+        "newuser@gmail.com",
+        "Verify your BLE Sense account (OTP)",
+    ) in sent_calls

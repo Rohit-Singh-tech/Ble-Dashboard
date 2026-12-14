@@ -1,4 +1,6 @@
+from email.message import EmailMessage
 import logging
+import smtplib
 from botocore.exceptions import ClientError
 from app.config import settings
 from app.db.aws_clients import get_ses_client
@@ -6,9 +8,43 @@ from app.db.aws_clients import get_ses_client
 logger = logging.getLogger("email_service")
 
 
+def _send_smtp_email(to_email: str, subject: str, html_body: str, text_body: str) -> bool:
+    """Send transactional email via SMTP (e.g., Gmail App Password) using STARTTLS."""
+    smtp_user = (settings.SMTP_USERNAME or settings.SES_FROM_EMAIL or "").strip()
+    smtp_password = "".join((settings.SMTP_PASSWORD or "").split())
+    if not smtp_user or smtp_user == "noreply@example.com" or not smtp_password:
+        return False
+
+    msg = EmailMessage()
+    msg["Subject"] = subject
+    msg["From"] = f"BLE Sense <{smtp_user}>"
+    msg["To"] = to_email
+    msg.set_content(text_body)
+    msg.add_alternative(html_body, subtype="html")
+
+    try:
+        with smtplib.SMTP(settings.SMTP_HOST, settings.SMTP_PORT, timeout=10) as server:
+            server.ehlo()
+            server.starttls()
+            server.ehlo()
+            server.login(smtp_user, smtp_password)
+            server.send_message(msg)
+        return True
+    except Exception as exc:
+        logger.error("SMTP failed to send email to %s via %s: %s", to_email, settings.SMTP_HOST, exc)
+        return False
+
+
 def _send_ses_email(to_email: str, subject: str, html_body: str, text_body: str) -> bool:
-    """Send transactional email via Amazon SES (logs cleanly if SES is unconfigured locally)."""
-    if settings.ENVIRONMENT == "test" or not settings.SES_FROM_EMAIL or settings.SES_FROM_EMAIL == "noreply@example.com":
+    """Send transactional email via SMTP (when configured) or Amazon SES."""
+    if settings.ENVIRONMENT == "test":
+        logger.info("[DEV EMAIL] To=%s | Subject=%s | Body=%s", to_email, subject, text_body)
+        return True
+
+    if (settings.SMTP_PASSWORD or "").strip():
+        return _send_smtp_email(to_email, subject, html_body, text_body)
+
+    if not settings.SES_FROM_EMAIL or settings.SES_FROM_EMAIL == "noreply@example.com":
         logger.info("[DEV EMAIL] To=%s | Subject=%s | Body=%s", to_email, subject, text_body)
         return True
 
