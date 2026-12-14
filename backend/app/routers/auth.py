@@ -206,7 +206,12 @@ def send_signup_otp(payload: UserRegister, repo: AppRepository = Depends(get_app
         otp_hash=_hash_otp(email, otp),
         expires_at=int(time.time()) + OTP_TTL_SECONDS,
     )
-    send_signup_otp_email(email, desired_username, otp)
+    if not send_signup_otp_email(email, desired_username, otp):
+        repo.delete_pending_signup(email)
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Failed to send verification OTP email. Please try again later.",
+        )
     return {"message": f"Verification OTP sent to {email}.", "email": email}
 
 
@@ -348,7 +353,11 @@ def resend_verification(payload: ForgotPasswordRequest, repo: AppRepository = De
         user["email"],
         {"verification_token": verify_token, "verification_sent_at": sent_at},
     )
-    send_verification_email(user["email"], user["username"], verify_token)
+    if not send_verification_email(user["email"], user["username"], verify_token):
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Failed to send verification email. Please try again later.",
+        )
     return {"message": "Verification email resent successfully."}
 
 
@@ -367,7 +376,19 @@ def forgot_password(payload: ForgotPasswordRequest, repo: AppRepository = Depend
                 "reset_token_expires_at": None,
             },
         )
-        send_password_reset_otp_email(user["email"], user.get("username", user["email"]), otp)
+        if not send_password_reset_otp_email(user["email"], user.get("username", user["email"]), otp):
+            repo.update_user(
+                user["email"],
+                {
+                    "reset_otp_hash": None,
+                    "reset_otp_expires_at": None,
+                    "reset_otp_attempts": 0,
+                },
+            )
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail="Failed to send password reset OTP email. Please try again later.",
+            )
     return {"message": "If an account exists for that email, a 6-digit OTP has been sent."}
 
 

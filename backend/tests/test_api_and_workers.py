@@ -536,3 +536,31 @@ def test_signup_requires_otp_verification_before_creating_user(aws_fakes, monkey
     )
     assert post_login.status_code == 200
     assert post_login.json()["access_token"]
+
+
+def test_otp_email_delivery_failure_returns_502_and_cleans_up(aws_fakes, monkeypatch):
+    from app.routers import auth as auth_router
+    from app.repositories.app_repo import AppRepository
+
+    client = TestClient(app)
+    repo = AppRepository(aws_fakes["app_table"])
+
+    monkeypatch.setattr(auth_router, "send_signup_otp_email", lambda *args, **kwargs: False)
+    fail_signup = client.post(
+        "/api/auth/register/send-otp",
+        json={"username": "Blocked User", "email": "blocked@example.com", "password": "Password123!"},
+    )
+    assert fail_signup.status_code == 502
+    assert repo.get_pending_signup("blocked@example.com") is None
+
+    # Register existing user directly, then simulate SES failure during forgot-password
+    reg_res = client.post(
+        "/api/auth/register",
+        json={"email": "resetfail@example.com", "password": "Password123!"},
+    )
+    assert reg_res.status_code == 201
+    monkeypatch.setattr(auth_router, "send_password_reset_otp_email", lambda *args, **kwargs: False)
+    fail_forgot = client.post("/api/auth/forgot-password", json={"email": "resetfail@example.com"})
+    assert fail_forgot.status_code == 502
+    updated = repo.get_user_by_email("resetfail@example.com")
+    assert updated.get("reset_otp_hash") is None
