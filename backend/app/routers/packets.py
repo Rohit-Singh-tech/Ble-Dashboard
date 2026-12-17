@@ -124,8 +124,9 @@ def list_apps(
     app_repo: AppRepository = Depends(get_app_repo),
     telemetry_repo: TelemetryRepository = Depends(get_telemetry_repo),
 ):
-    _ensure_sources_backfilled(app_repo, telemetry_repo)
-    return app_repo.list_app_ids()
+    apps, _ = telemetry_repo.discover_sources()
+    app_repo.sync_seen_apps(apps)
+    return apps
 
 
 @router.get("")

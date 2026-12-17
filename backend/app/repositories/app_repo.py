@@ -258,6 +258,19 @@ class AppRepository:
         ids = {item["app_id"] for item in seen if item.get("app_id")}
         return sorted(ids)
 
+    def sync_seen_apps(self, active_app_ids: List[str]) -> None:
+        """Keep PK='APPS' entries synchronized with app_ids that currently have telemetry data."""
+        active_set = {str(a) for a in active_app_ids if a and str(a) != "Unknown"}
+        existing = self.table.query(KeyConditionExpression=Key("PK").eq("APPS")).get("Items", [])
+        existing_set = {item["app_id"] for item in existing if item.get("app_id")}
+
+        for stale_id in existing_set - active_set:
+            self.table.delete_item(Key={"PK": "APPS", "SK": f"APP#{stale_id}"})
+
+        missing = sorted(active_set - existing_set)
+        if missing:
+            self.register_seen_apps(missing)
+
     def is_sources_backfilled(self) -> bool:
         res = self.table.get_item(Key={"PK": "APPS", "SK": "META#BACKFILLED"})
         return bool(res.get("Item"))

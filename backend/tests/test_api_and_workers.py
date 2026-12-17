@@ -615,3 +615,45 @@ def test_smtp_email_sender_uses_app_password_and_starttls(monkeypatch):
         True,
         True,
     ) in sent_calls
+
+
+def test_list_apps_excludes_stale_apps_without_telemetry_data(aws_fakes):
+    from datetime import datetime, timezone
+    from app.repositories.app_repo import AppRepository
+
+    client = TestClient(app)
+    token = _create_admin_and_token(client)
+    jwt_headers = {"Authorization": f"Bearer {token}"}
+    now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    p_active = make_246_hex_packet(device_id=17, packet_idx=1, total_packets=1)
+    p_deleted = make_246_hex_packet(device_id=18, packet_idx=1, total_packets=1)
+
+    for aid, raw in [("app-active", p_active), ("app-deleted", p_deleted)]:
+        r = client.post(
+            "/api/packets",
+            headers={"X-API-Key": "test-device-api-key"},
+            json={"ble_received_at": now_iso, "data": {"appId": aid, "rawData": raw}},
+        )
+        assert r.status_code == 202
+
+    sqs_records = [
+        {"messageId": f"m-stale-{i}", "body": m["MessageBody"]}
+        for i, m in enumerate(aws_fakes["sqs"].messages)
+    ]
+    assert ingest_handler({"Records": sqs_records}) == {"batchItemFailures": []}
+
+    assert client.get("/api/packets/apps", headers=jwt_headers).json() == ["app-active", "app-deleted"]
+
+    # Simulate telemetry rows for app-deleted being removed/expired from BleSense_Telemetry
+    telemetry_table = aws_fakes["telemetry_table"]
+    stale_keys = [k for k, v in telemetry_table.items.items() if v.get("app_id") == "app-deleted"]
+    assert stale_keys
+    for k in stale_keys:
+        del telemetry_table.items[k]
+
+    # /api/packets/apps must not show app_ids whose telemetry data is absent from DB
+    apps_after = client.get("/api/packets/apps", headers=jwt_headers)
+    assert apps_after.status_code == 200
+    assert apps_after.json() == ["app-active"]
+    assert AppRepository(aws_fakes["app_table"]).list_app_ids() == ["app-active"]
